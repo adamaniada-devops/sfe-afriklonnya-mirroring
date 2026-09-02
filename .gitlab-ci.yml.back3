@@ -9,14 +9,20 @@ variables:
   APP_URL: https://sfe.afriklonnya.kalu-ai.com
   JAR_NAME: afriklonnya-sfe-backend-1.0.0.jar
   SERVER_JAR_PATH: /net-deploy/afrik-lonnya-sfe/backend/
-  PACKAGE_NAME: sfe-backend   # Nom de paquet Linux en minuscules
+  PACKAGE_NAME: sfe-backend
+
+# Règle commune pour éviter la dépréciation de 'only'
+.default_rules:
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "develop"
 
 # ============ Étape 1 : Build ============
 build:
+  extends: .default_rules
   stage: build
   image: ${MAVEN_IMAGE}
   tags:
-    - docker   # Runner Linux avec Docker
+    - docker
   script:
     - mvn clean package -DskipTests -B
   artifacts:
@@ -27,17 +33,10 @@ build:
     key: maven-$CI_COMMIT_REF_SLUG
     paths:
       - .m2/repository
-  only:
-    - main
-    - develop
 
 # ============ Étape 2 : Packaging natif ============
-# Les jobs Linux (deb, rpm) sont exécutés sur le runner Docker.
-# Les jobs Windows et macOS sont désormais gérés par GitHub Actions
-# et leurs artefacts sont récupérés dans le job "download-external-packages".
-
-# --- Linux : paquet DEB ---
 linux-deb:
+  extends: .default_rules
   stage: package
   image: ${MAVEN_IMAGE}
   tags:
@@ -53,12 +52,9 @@ linux-deb:
     paths:
       - dist/*.deb
     expire_in: 1 week
-  only:
-    - main
-    - develop
 
-# --- Linux : paquet RPM ---
 linux-rpm:
+  extends: .default_rules
   stage: package
   image: ${MAVEN_IMAGE}
   tags:
@@ -74,73 +70,59 @@ linux-rpm:
     paths:
       - dist/*.rpm
     expire_in: 1 week
-  only:
-    - main
-    - develop
 
 # --- Téléchargement des artefacts natifs externes (Windows/macOS) ---
-# Ce job récupère les fichiers .msi, .dmg et .pkg générés par GitHub Actions
-# et les stocke dans le répertoire external-artifacts/.
 download-external-packages:
+  extends: .default_rules
   stage: package
   image: curlimages/curl:latest
   tags:
     - docker
   script:
+    - mkdir -p external-artifacts
     - |
-      API_URL="${CI_API_V4_URL}"
-      PROJECT_ID="${CI_PROJECT_ID}"
-      TOKEN="${GITLAB_PACKAGE_TOKEN}"
-
-      mkdir -p external-artifacts
-
-      for entry in "sfe-backend-windows 1.0.0 sfe-backend-windows.msi" \
-                   "sfe-backend-macos 1.0.0 sfe-backend-macos.dmg" \
-                   "sfe-backend-macos 1.0.0 sfe-backend-macos.pkg"
-      do
-        set -- $entry
-        pkg=$1
-        version=$2
-        filename=$3
-        url="${API_URL}/projects/${PROJECT_ID}/packages/generic/${pkg}/${version}/${filename}"
-        echo "Téléchargement de $filename depuis $url"
-
-        max_retries=10
-        retry=0
-        until curl --fail --header "PRIVATE-TOKEN: ${TOKEN}" -o "external-artifacts/$filename" "$url"; do
+      download_package() {
+        local file_name=$1
+        local max_retries=12
+        local retry=0
+        local url="http://custom-gitlab/api/v4/projects/$CI_PROJECT_ID/packages/generic/sfe-backend-${file_name##*.}/1.0.0/$file_name"
+        
+        echo "📥 Téléchargement de $file_name..."
+        until curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" -o "external-artifacts/$file_name" "$url"; do
           retry=$((retry+1))
           if [ $retry -ge $max_retries ]; then
-            echo "❌ Échec après $max_retries tentatives pour $filename"
+            echo "❌ Fichier $file_name introuvable après $max_retries tentatives"
             exit 1
           fi
-          echo "⏳ Fichier pas encore disponible, nouvelle tentative dans 30s ($retry/$max_retries)"
+          echo "Fichier pas encore disponible, nouvelle tentative dans 30s ($retry/$max_retries)"
           sleep 30
         done
-      done
+        echo "✅ $file_name téléchargé avec succès !"
+      }
 
-      echo "✅ Tous les artefacts natifs ont été téléchargés."
+      download_package "sfe-backend-windows.msi"
+      download_package "sfe-backend-macos.dmg"
+      download_package "sfe-backend-macos.pkg"
   artifacts:
     paths:
       - external-artifacts/
     expire_in: 1 week
-  only:
-    - main
-    - develop
 
 # ============ Étape 3 : Déploiement (JAR + Docker) ============
 deploy:
+  extends: .default_rules
   stage: deploy
   image: ${MAVEN_IMAGE}
   tags:
     - deploy
   dependencies:
-    - build   # On ne récupère que le JAR, pas besoin des packages natifs
+    - build
   before_script:
     - apt-get update -qq && apt-get install -y -qq openssh-client
-    - mkdir -p ~/.ssh
+    - mkdir -p ~/.ssh && chmod 700 ~/.ssh
     - echo "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/id_rsa
     - chmod 600 ~/.ssh/id_rsa
-    - ssh-keyscan -p ${SSH_PORT:-22} $SSH_HOST >> ~/.ssh/known_hosts
+    - ssh-keyscan -p ${SSH_PORT:-22} $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
   script:
     - echo "🚀 Transfert du JAR..."
     - scp -P ${SSH_PORT:-22} target/${JAR_NAME} ${SSH_USER}@${SSH_HOST}:${SERVER_JAR_PATH}/
@@ -162,12 +144,10 @@ deploy:
   environment:
     name: production
     url: $APP_URL
-  only:
-    - main
-    - develop
 
 # ============ Étape 4 : Healthcheck ============
 health:
+  extends: .default_rules
   stage: health
   image: alpine:latest
   tags:
@@ -189,13 +169,3 @@ health:
       done
       echo "❌ L'application n'a pas démarré après $((MAX_RETRIES * SLEEP_TIME)) secondes."
       exit 1
-  only:
-    - main
-    - develop
-
-
-
-
-
-
-

@@ -81,28 +81,29 @@ download-external-packages:
   script:
     - mkdir -p external-artifacts
     - |
-      download_package() {
-        local file_name=$1
+      download_pkg() {
+        local pkg_name=$1
+        local file_name=$2
         local max_retries=12
         local retry=0
-        local url="http://custom-gitlab/api/v4/projects/$CI_PROJECT_ID/packages/generic/sfe-backend-${file_name##*.}/1.0.0/$file_name"
+        local url="http://custom-gitlab/api/v4/projects/$CI_PROJECT_ID/packages/generic/$pkg_name/1.0.0/$file_name"
         
-        echo "📥 Téléchargement de $file_name..."
+        echo "📥 Téléchargement de $file_name (depuis le package $pkg_name)..."
         until curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" -o "external-artifacts/$file_name" "$url"; do
           retry=$((retry+1))
           if [ $retry -ge $max_retries ]; then
             echo "❌ Fichier $file_name introuvable après $max_retries tentatives"
             exit 1
           fi
-          echo "Fichier pas encore disponible, nouvelle tentative dans 30s ($retry/$max_retries)"
+          echo "Nouvelle tentative dans 30s ($retry/$max_retries)..."
           sleep 30
         done
         echo "✅ $file_name téléchargé avec succès !"
       }
 
-      download_package "sfe-backend-windows.msi"
-      download_package "sfe-backend-macos.dmg"
-      download_package "sfe-backend-macos.pkg"
+      download_pkg "sfe-backend-msi" "sfe-backend-windows.msi"
+      download_pkg "sfe-backend-dmg" "sfe-backend-macos.dmg"
+      download_pkg "sfe-backend-pkg" "sfe-backend-macos.pkg"
   artifacts:
     paths:
       - external-artifacts/
