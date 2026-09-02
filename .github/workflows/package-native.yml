@@ -19,13 +19,6 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Verify WiX Toolset
-        shell: powershell
-        run: |
-          # WiX 3.x est généralement installé sur windows-latest
-          candle -? | Out-Null
-          light -? | Out-Null
-
       - name: Build with Maven (skip tests)
         run: mvn clean package -DskipTests -B
 
@@ -34,7 +27,7 @@ jobs:
         run: |
           $jar = Get-ChildItem target\*.jar | Select-Object -First 1
           if (-not $jar) { throw "Aucun JAR trouvé dans target/" }
-          jpackage --type msi --name "SFE-Backend" --input target --main-jar $jar.Name --dest dist --win-menu --win-shortcut
+          jpackage --type msi --name "sfe-backend-windows" --app-version "1.0.0" --input target --main-jar $jar.Name --dest dist --win-menu --win-shortcut
           Get-ChildItem dist
 
       - name: Upload MSI to GitLab Package Registry
@@ -46,11 +39,11 @@ jobs:
         run: |
           set -e
           msi_file=$(ls dist/*.msi)
-          package_name="sfe-backend-windows"
+          package_name="sfe-backend-msi"
           version="1.0.0"
 
           echo "Upload de $msi_file"
-          upload_url="${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/${package_name}/${version}/$(basename $msi_file)"
+          upload_url="${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/${package_name}/${version}/sfe-backend-windows.msi"
           curl --fail --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
                --upload-file "$msi_file" \
                "$upload_url"
@@ -58,9 +51,6 @@ jobs:
   # ---------------- macOS DMG & PKG ----------------
   macos-packages:
     runs-on: macos-latest
-    strategy:
-      matrix:
-        type: [dmg, pkg]
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -74,26 +64,43 @@ jobs:
       - name: Build with Maven (skip tests)
         run: mvn clean package -DskipTests -B
 
-      - name: Generate ${{ matrix.type }} with jpackage
+      - name: Generate DMG and PKG with jpackage
         run: |
-          jar_file=$(ls target/*.jar | head -1)
-          if [ -z "$jar_file" ]; then echo "Aucun JAR trouvé"; exit 1; fi
-          jpackage --type ${{ matrix.type }} --name "SFE-Backend" --input target --main-jar "$(basename $jar_file)" --dest dist
-          ls -la dist
+          set -e
+          jar_file=$(basename $(ls target/*.jar | head -1))
+          if [ -z "$jar_file" ]; then
+            echo "❌ Aucun JAR trouvé"
+            exit 1
+          fi
 
-      - name: Upload ${{ matrix.type }} to GitLab Package Registry
+          mkdir -p dist
+          echo "📦 Génération du DMG..."
+          jpackage --type dmg --name "sfe-backend-macos" --app-version "1.0.0" --input target --main-jar "$jar_file" --dest dist
+          
+          echo "📦 Génération du PKG..."
+          jpackage --type pkg --name "sfe-backend-macos" --app-version "1.0.0" --input target --main-jar "$jar_file" --dest dist
+
+          ls -l dist
+
+      - name: Upload macOS Packages to GitLab Package Registry
         env:
           GITLAB_URL: ${{ secrets.GITLAB_URL }}
           GITLAB_PROJECT_ID: ${{ secrets.GITLAB_PROJECT_ID }}
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
         run: |
           set -e
-          file=$(ls dist/*.${{ matrix.type }})
-          package_name="sfe-backend-macos"
           version="1.0.0"
 
-          echo "Upload de $file"
-          upload_url="${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/${package_name}/${version}/$(basename $file)"
+          # Upload DMG
+          dmg_file=$(ls dist/*.dmg)
+          echo "Upload de $dmg_file..."
           curl --fail --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
-               --upload-file "$file" \
-               "$upload_url"
+               --upload-file "$dmg_file" \
+               "${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/sfe-backend-dmg/${version}/sfe-backend-macos.dmg"
+
+          # Upload PKG
+          pkg_file=$(ls dist/*.pkg)
+          echo "Upload de $pkg_file..."
+          curl --fail --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+               --upload-file "$pkg_file" \
+               "${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/sfe-backend-pkg/${version}/sfe-backend-macos.pkg"
