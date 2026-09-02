@@ -11,6 +11,7 @@ variables:
   SERVER_JAR_PATH: /net-deploy/afrik-lonnya-sfe/backend/
   PACKAGE_NAME: sfe-backend
 
+# Règle commune pour éviter la dépréciation de 'only'
 .default_rules:
   rules:
     - if: $CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "develop"
@@ -43,7 +44,7 @@ linux-deb:
   dependencies:
     - build
   before_script:
-    - apt-get update -qq && apt-get install -y -qq --no-install-recommends fakeroot && rm -rf /var/lib/apt/lists/*
+    - apt-get update -qq && apt-get install -y -qq fakeroot
   script:
     - mkdir -p dist
     - $JAVA_HOME/bin/jpackage --type deb --name ${PACKAGE_NAME} --input target --main-jar ${JAR_NAME} --dest dist --linux-shortcut
@@ -61,7 +62,7 @@ linux-rpm:
   dependencies:
     - build
   before_script:
-    - apt-get update -qq && apt-get install -y -qq --no-install-recommends rpm && rm -rf /var/lib/apt/lists/*
+    - apt-get update -qq && apt-get install -y -qq rpm
   script:
     - mkdir -p dist
     - $JAVA_HOME/bin/jpackage --type rpm --name ${PACKAGE_NAME} --input target --main-jar ${JAR_NAME} --dest dist --linux-shortcut
@@ -85,26 +86,24 @@ download-external-packages:
         local file_name=$2
         local max_retries=12
         local retry=0
-        local base_api_url="${CI_API_V4_URL:-http://custom-gitlab/api/v4}"
-        local url="${base_api_url}/projects/$CI_PROJECT_ID/packages/generic/$pkg_name/1.0.0/$file_name"
+        local url="http://custom-gitlab/api/v4/projects/$CI_PROJECT_ID/packages/generic/$pkg_name/1.0.0/$file_name"
         
-        echo "📥 Téléchargement de $file_name (depuis le package $pkg_name)..."
+        echo "📥 Téléchargement de $file_name (depuis $pkg_name)..."
         until curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" -o "external-artifacts/$file_name" "$url"; do
           retry=$((retry+1))
           if [ $retry -ge $max_retries ]; then
             echo "❌ Fichier $file_name introuvable après $max_retries tentatives"
             exit 1
           fi
-          echo "Fichier pas encore disponible, nouvelle tentative dans 30s ($retry/$max_retries)"
+          echo "Fichier indisponible, tentative $retry/$max_retries dans 30s..."
           sleep 30
         done
-        echo "✅ $file_name téléchargé avec succès !"
+        echo "✅ $file_name téléchargé !"
       }
 
-      # Noms explicites des packages sur le Package Registry
-      download_pkg "sfe-backend-windows" "sfe-backend-windows.msi"
-      download_pkg "sfe-backend-macos" "sfe-backend-macos.dmg"
-      download_pkg "sfe-backend-macos" "sfe-backend-macos.pkg"
+      download_pkg "sfe-backend-msi" "sfe-backend-windows.msi"
+      download_pkg "sfe-backend-dmg" "sfe-backend-macos.dmg"
+      download_pkg "sfe-backend-pkg" "sfe-backend-macos.pkg"
   artifacts:
     paths:
       - external-artifacts/
@@ -120,7 +119,7 @@ deploy:
   dependencies:
     - build
   before_script:
-    - apt-get update -qq && apt-get install -y -qq --no-install-recommends openssh-client && rm -rf /var/lib/apt/lists/*
+    - apt-get update -qq && apt-get install -y -qq openssh-client
     - mkdir -p ~/.ssh && chmod 700 ~/.ssh
     - echo "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/id_rsa
     - chmod 600 ~/.ssh/id_rsa
@@ -169,5 +168,5 @@ health:
         echo "❌ Échec, nouvelle tentative dans ${SLEEP_TIME}s..."
         sleep $SLEEP_TIME
       done
-      echo "❌ Le healthcheck a échoué après $MAX_RETRIES tentatives."
+      echo "❌ L'application n'a pas démarré après $((MAX_RETRIES * SLEEP_TIME)) secondes."
       exit 1
