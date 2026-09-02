@@ -90,19 +90,18 @@ download-external-packages:
     - |
       API_URL="${CI_API_V4_URL}"
       PROJECT_ID="${CI_PROJECT_ID}"
-      TOKEN="${GITLAB_PACKAGE_TOKEN}"   # Variable CI/CD à définir (scope api)
-
-      # Liste des packages à télécharger : "nom_package version nom_fichier"
-      packages=(
-        "sfe-backend-windows 1.0.0 sfe-backend-windows.msi"
-        "sfe-backend-macos 1.0.0 sfe-backend-macos.dmg"
-        "sfe-backend-macos 1.0.0 sfe-backend-macos.pkg"
-      )
+      TOKEN="${GITLAB_PACKAGE_TOKEN}"
 
       mkdir -p external-artifacts
 
-      for entry in "${packages[@]}"; do
-        read -r pkg version filename <<< "$entry"
+      for entry in "sfe-backend-windows 1.0.0 sfe-backend-windows.msi" \
+                   "sfe-backend-macos 1.0.0 sfe-backend-macos.dmg" \
+                   "sfe-backend-macos 1.0.0 sfe-backend-macos.pkg"
+      do
+        set -- $entry
+        pkg=$1
+        version=$2
+        filename=$3
         url="${API_URL}/projects/${PROJECT_ID}/packages/generic/${pkg}/${version}/${filename}"
         echo "Téléchargement de $filename depuis $url"
 
