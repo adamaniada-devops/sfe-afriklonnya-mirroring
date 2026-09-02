@@ -1,71 +1,83 @@
 package com.afriklonnya.sfe.dev.backend.dtos;
 
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
-import lombok.Getter;
+import lombok.Builder;
+import lombok.Data;
 import lombok.NoArgsConstructor;
-import lombok.Setter;
-
+import java.util.Set;
 import java.util.UUID;
 
 @NoArgsConstructor(access = lombok.AccessLevel.PRIVATE)
 public class AuthDTO {
 
     /**
-     * DTO pour la création d'une permission.
+     * DTO pour la réponse d'authentification.
      */
-    @Getter
-    @Setter
+    @Data
+    @Builder
     @NoArgsConstructor
     @AllArgsConstructor
-    public static class PermissionCreateDTO {
-
-        @NotBlank(message = "Le nom de la permission est obligatoire")
-        @Size(max = 100, message = "Le nom ne peut pas dépasser 100 caractères")
-        private String name;
-
-        @Size(max = 255, message = "La description ne peut pas dépasser 255 caractères")
-        private String description;
-
-        private Boolean active = true;
+    public static class AuthResponse {
+        private String token;
+        private UUID userId;
+        private String username;
+        private String email;
+        private String phone;
+        private UUID profileId;
     }
 
-    /**
-     * DTO de réponse pour une permission.
-     */
-    @Getter
-    @Setter
+    @Data
+    @Builder
     @NoArgsConstructor
     @AllArgsConstructor
-    public static class PermissionResponseDTO extends AbstractAuditingDTO {
+    public static class LoginRequest {
+        @NotBlank(message = "L'identifiant (username/email/phone) est obligatoire")
+        private String identifier;
 
-        private String name;
-        private String description;
+        @NotBlank(message = "Le mot de passe est obligatoire")
+        private String password;
     }
 
-    /**
-     * DTO pour la mise à jour d'une permission.
-     */
-    @Getter
-    @Setter
+    @Data
+    @Builder
     @NoArgsConstructor
     @AllArgsConstructor
-    public static class PermissionUpdateDTO {
+    public static class RefreshTokenRequest {
+        @NotBlank(message = "Le refresh token est obligatoire")
+        private String refreshToken;
+    }
 
-        @NotNull(message = "L'ID est requis pour la mise à jour")
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class RegisterRequest {
+        @Size(max = 50, message = "Le username ne peut dépasser 50 caractères")
+        private String username;
+
+        @Size(max = 100, message = "L'email ne peut dépasser 100 caractères")
+        private String email;
+
+        @Size(max = 20, message = "Le téléphone ne peut dépasser 20 caractères")
+        private String phone;
+
+        @Size(min = 6, max = 255, message = "Le mot de passe doit contenir entre 6 et 255 caractères")
+        private String password;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class UserInfoResponse {
         private UUID id;
-
-        @NotNull(message = "La version est requise pour la mise à jour")
-        private Integer version;
-
-        @Size(max = 100, message = "Le nom ne peut pas dépasser 100 caractères")
-        private String name;
-
-        @Size(max = 255, message = "La description ne peut pas dépasser 255 caractères")
-        private String description;
-
+        private String username;
+        private String email;
+        private String phone;
         private Boolean active;
+        private String profileName;
+        private Set<String> permissions;
     }
 }
