@@ -9,14 +9,14 @@ variables:
   APP_URL: https://sfe.afriklonnya.kalu-ai.com
   JAR_NAME: afriklonnya-sfe-backend-1.0.0.jar
   SERVER_JAR_PATH: /net-deploy/afrik-lonnya-sfe/backend/
-  PACKAGE_NAME: sfe-backend   # Nom de paquet Linux en minuscules
+  PACKAGE_NAME: sfe-backend
 
 # ============ Étape 1 : Build ============
 build:
   stage: build
   image: ${MAVEN_IMAGE}
   tags:
-    - docker   # Runner Linux avec Docker
+    - docker
   script:
     - mvn clean package -DskipTests -B
   artifacts:
@@ -32,11 +32,6 @@ build:
     - develop
 
 # ============ Étape 2 : Packaging natif ============
-# Les jobs Linux (deb, rpm) sont exécutés sur le runner Docker.
-# Les jobs Windows et macOS sont désormais gérés par GitHub Actions
-# et leurs artefacts sont récupérés dans le job "download-external-packages".
-
-# --- Linux : paquet DEB ---
 linux-deb:
   stage: package
   image: ${MAVEN_IMAGE}
@@ -57,7 +52,6 @@ linux-deb:
     - main
     - develop
 
-# --- Linux : paquet RPM ---
 linux-rpm:
   stage: package
   image: ${MAVEN_IMAGE}
@@ -79,47 +73,25 @@ linux-rpm:
     - develop
 
 # --- Téléchargement des artefacts natifs externes (Windows/macOS) ---
-# Ce job récupère les fichiers .msi, .dmg et .pkg générés par GitHub Actions
-# et les stocke dans le répertoire external-artifacts/.
 download-external-packages:
   stage: package
   image: curlimages/curl:latest
   tags:
     - docker
   script:
+    - mkdir -p external-artifacts
     - |
-      API_URL="${CI_API_V4_URL}"
-      PROJECT_ID="${CI_PROJECT_ID}"
-      TOKEN="${GITLAB_PACKAGE_TOKEN}"   # Variable CI/CD à définir (scope api)
-
-      # Liste des packages à télécharger : "nom_package version nom_fichier"
-      packages=(
-        "sfe-backend-windows 1.0.0 sfe-backend-windows.msi"
-        "sfe-backend-macos 1.0.0 sfe-backend-macos.dmg"
-        "sfe-backend-macos 1.0.0 sfe-backend-macos.pkg"
-      )
-
-      mkdir -p external-artifacts
-
-      for entry in "${packages[@]}"; do
-        read -r pkg version filename <<< "$entry"
-        url="${API_URL}/projects/${PROJECT_ID}/packages/generic/${pkg}/${version}/${filename}"
-        echo "Téléchargement de $filename depuis $url"
-
-        max_retries=10
-        retry=0
-        until curl --fail --header "PRIVATE-TOKEN: ${TOKEN}" -o "external-artifacts/$filename" "$url"; do
-          retry=$((retry+1))
-          if [ $retry -ge $max_retries ]; then
-            echo "❌ Échec après $max_retries tentatives pour $filename"
-            exit 1
-          fi
-          echo "⏳ Fichier pas encore disponible, nouvelle tentative dans 30s ($retry/$max_retries)"
-          sleep 30
-        done
-      done
-
-      echo "✅ Tous les artefacts natifs ont été téléchargés."
+      curl --fail --header "PRIVATE-TOKEN: ${GITLAB_PACKAGE_TOKEN}" \
+        -o external-artifacts/sfe-backend-windows.msi \
+        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-backend-windows/1.0.0/sfe-backend-windows.msi"
+    - |
+      curl --fail --header "PRIVATE-TOKEN: ${GITLAB_PACKAGE_TOKEN}" \
+        -o external-artifacts/sfe-backend-macos.dmg \
+        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-backend-macos/1.0.0/sfe-backend-macos.dmg"
+    - |
+      curl --fail --header "PRIVATE-TOKEN: ${GITLAB_PACKAGE_TOKEN}" \
+        -o external-artifacts/sfe-backend-macos.pkg \
+        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-backend-macos/1.0.0/sfe-backend-macos.pkg"
   artifacts:
     paths:
       - external-artifacts/
@@ -135,7 +107,7 @@ deploy:
   tags:
     - deploy
   dependencies:
-    - build   # On ne récupère que le JAR, pas besoin des packages natifs
+    - build
   before_script:
     - apt-get update -qq && apt-get install -y -qq openssh-client
     - mkdir -p ~/.ssh
