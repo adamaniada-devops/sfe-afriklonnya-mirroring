@@ -101,9 +101,10 @@ download-external-packages:
         echo "✅ $file_name téléchargé !"
       }
 
-      download_pkg "sfe-backend-msi" "sfe-backend-windows.msi"
-      download_pkg "sfe-backend-dmg" "sfe-backend-macos.dmg"
-      download_pkg "sfe-backend-pkg" "sfe-backend-macos.pkg"
+      # Nouveaux noms de paquets (plus parlants)
+      download_pkg "sfe-backend-windows" "sfe-backend-windows.msi"
+      download_pkg "sfe-backend-macos-dmg" "sfe-backend-macos.dmg"
+      download_pkg "sfe-backend-macos-pkg" "sfe-backend-macos.pkg"
   artifacts:
     paths:
       - external-artifacts/
