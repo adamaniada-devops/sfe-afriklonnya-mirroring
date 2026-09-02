@@ -73,6 +73,7 @@ linux-rpm:
     - develop
 
 # --- Téléchargement des artefacts natifs externes (Windows/macOS) ---
+# Utilisation de l'hôte interne "custom-gitlab" pour joindre l'API GitLab
 download-external-packages:
   stage: package
   image: curlimages/curl:latest
@@ -83,15 +84,15 @@ download-external-packages:
     - |
       curl --fail --header "PRIVATE-TOKEN: ${GITLAB_PACKAGE_TOKEN}" \
         -o external-artifacts/sfe-backend-windows.msi \
-        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-backend-windows/1.0.0/sfe-backend-windows.msi"
+        "http://custom-gitlab/api/v4/projects/${CI_PROJECT_ID}/packages/generic/sfe-backend-windows/1.0.0/sfe-backend-windows.msi"
     - |
       curl --fail --header "PRIVATE-TOKEN: ${GITLAB_PACKAGE_TOKEN}" \
         -o external-artifacts/sfe-backend-macos.dmg \
-        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-backend-macos/1.0.0/sfe-backend-macos.dmg"
+        "http://custom-gitlab/api/v4/projects/${CI_PROJECT_ID}/packages/generic/sfe-backend-macos/1.0.0/sfe-backend-macos.dmg"
     - |
       curl --fail --header "PRIVATE-TOKEN: ${GITLAB_PACKAGE_TOKEN}" \
         -o external-artifacts/sfe-backend-macos.pkg \
-        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-backend-macos/1.0.0/sfe-backend-macos.pkg"
+        "http://custom-gitlab/api/v4/projects/${CI_PROJECT_ID}/packages/generic/sfe-backend-macos/1.0.0/sfe-backend-macos.pkg"
   artifacts:
     paths:
       - external-artifacts/
@@ -165,23 +166,3 @@ health:
   only:
     - main
     - develop
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-    
