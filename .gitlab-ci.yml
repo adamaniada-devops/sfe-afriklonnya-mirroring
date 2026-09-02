@@ -88,17 +88,17 @@ download-external-packages:
         local retry=0
         local url="http://custom-gitlab/api/v4/projects/$CI_PROJECT_ID/packages/generic/$pkg_name/1.0.0/$file_name"
         
-        echo "📥 Téléchargement de $file_name (depuis le package $pkg_name)..."
+        echo "📥 Téléchargement de $file_name (depuis $pkg_name)..."
         until curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" -o "external-artifacts/$file_name" "$url"; do
           retry=$((retry+1))
           if [ $retry -ge $max_retries ]; then
             echo "❌ Fichier $file_name introuvable après $max_retries tentatives"
             exit 1
           fi
-          echo "Nouvelle tentative dans 30s ($retry/$max_retries)..."
+          echo "Fichier indisponible, tentative $retry/$max_retries dans 30s..."
           sleep 30
         done
-        echo "✅ $file_name téléchargé avec succès !"
+        echo "✅ $file_name téléchargé !"
       }
 
       download_pkg "sfe-backend-msi" "sfe-backend-windows.msi"
@@ -175,4 +175,3 @@ health:
 
 
 
-      
