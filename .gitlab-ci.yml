@@ -168,7 +168,7 @@ deploy:
           COMPOSE='docker compose'
         fi
         echo \"Utilisation de : \$COMPOSE\"
-        \$COMPOSE down
+        \$COMPOSE down -v
         \$COMPOSE up -d
         docker image prune -f
       "

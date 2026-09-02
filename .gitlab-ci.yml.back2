@@ -13,15 +13,16 @@ variables:
   PACKAGE_NAME: sfe-backend
   GITLAB_API_URL: "http://custom-gitlab/api/v4"   # ou ${CI_API_V4_URL}
 
-# Règles pour les jobs qui doivent s'exécuter sur push uniquement
+# Règles pour les jobs qui s'exécutent uniquement lors d'un push
 .rules_push:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "develop")'
 
-# Règle pour le job de téléchargement (déclenché par GitHub)
-.rules_trigger:
+# Règle pour le job de téléchargement (push ET trigger)
+.rules_download:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "trigger"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "develop")'
 
 # ============ Étape 1 : Build ============
 build:
@@ -90,9 +91,9 @@ linux-rpm:
       - dist/sfe-backend.rpm
     expire_in: 1 week
 
-# ============ Étape 2bis : Téléchargement des paquets externes (déclenché par GitHub) ============
+# ============ Étape 3 : Téléchargement des paquets externes (visible sur push et trigger) ============
 download-external-packages:
-  extends: .rules_trigger
+  extends: .rules_download
   stage: download
   image: curlimages/curl:latest
   tags:
@@ -120,20 +121,25 @@ download-external-packages:
         echo "✅ $file_name téléchargé !"
       }
 
-      # Téléchargement des paquets Windows et macOS publiés par GitHub Actions
-      download_pkg "sfe-afriklonnya-windows" "sfe-backend-windows.msi"
-      download_pkg "sfe-afriklonnya-macos-dmg" "sfe-backend-macos.dmg"
-      download_pkg "sfe-afriklonnya-macos-pkg" "sfe-backend-macos.pkg"
-
-      # Téléchargement des paquets Linux publiés par le pipeline push
-      download_pkg "sfe-afriklonnya-linux-deb" "sfe-backend.deb"
-      download_pkg "sfe-afriklonnya-linux-rpm" "sfe-backend.rpm"
+      # Si le pipeline est déclenché par un trigger (GitHub Actions), on télécharge tous les paquets
+      if [ "$CI_PIPELINE_SOURCE" = "trigger" ]; then
+        echo "🔔 Pipeline trigger détecté : téléchargement de tous les paquets..."
+        download_pkg "sfe-afriklonnya-windows" "sfe-backend-windows.msi"
+        download_pkg "sfe-afriklonnya-macos-dmg" "sfe-backend-macos.dmg"
+        download_pkg "sfe-afriklonnya-macos-pkg" "sfe-backend-macos.pkg"
+        download_pkg "sfe-afriklonnya-linux-deb" "sfe-backend.deb"
+        download_pkg "sfe-afriklonnya-linux-rpm" "sfe-backend.rpm"
+      else
+        echo "🔁 Pipeline push détecté : téléchargement uniquement des paquets Linux..."
+        download_pkg "sfe-afriklonnya-linux-deb" "sfe-backend.deb"
+        download_pkg "sfe-afriklonnya-linux-rpm" "sfe-backend.rpm"
+      fi
   artifacts:
     paths:
       - external-artifacts/
     expire_in: 1 week
 
-# ============ Étape 3 : Déploiement ============
+# ============ Étape 4 : Déploiement (JAR + Docker) ============
 deploy:
   extends: .rules_push
   stage: deploy
@@ -170,7 +176,7 @@ deploy:
     name: production
     url: $APP_URL
 
-# ============ Étape 4 : Healthcheck ============
+# ============ Étape 5 : Healthcheck ============
 health:
   extends: .rules_push
   stage: health
