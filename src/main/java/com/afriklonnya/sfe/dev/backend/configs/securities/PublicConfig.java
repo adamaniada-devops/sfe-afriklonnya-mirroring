@@ -37,27 +37,27 @@ public class PublicConfig {
         add("/v3/api-docs/**", null);
         add("/api-docs/**", null);
 
-        // API endpoints (prefix /api/v*)
-        add("/api/v*/auth/**", null);
-        add("/api/v*/public/**", null);
+        // API endpoints (prefix /v*)  → correction : suppression de "/api"
+        add("/v*/auth/**", null);
+        add("/v*/public/**", null);
 
         // --- 2. GET ONLY ---
-        add("/api/v*/files/*", HttpMethod.GET);
-        add("/api/v*/roles", HttpMethod.GET);
-        add("/api/v*/bonuses", HttpMethod.GET);
-        add("/api/v*/countries", HttpMethod.GET);
-        add("/api/v*/countries/currencies", HttpMethod.GET);
-        add("/api/v*/promotions", HttpMethod.GET);
-        add("/api/v*/sports", HttpMethod.GET);
-        add("/api/v*/update-check-results/latest", HttpMethod.GET);
+        add("/v*/files/*", HttpMethod.GET);
+        add("/v*/roles", HttpMethod.GET);
+        add("/v*/bonuses", HttpMethod.GET);
+        add("/v*/countries", HttpMethod.GET);
+        add("/v*/countries/currencies", HttpMethod.GET);
+        add("/v*/promotions", HttpMethod.GET);
+        add("/v*/sports", HttpMethod.GET);
+        add("/v*/update-check-results/latest", HttpMethod.GET);
 
         // --- 3. WEBSOCKETS & SIGNALING ---
-        add("/api/v*/ws-notifications/**", null);
-        add("/api/v*/signaling/**", null);
+        add("/v*/ws-notifications/**", null);
+        add("/v*/signaling/**", null);
 
         // --- 4. WEBHOOKS (GET & POST) ---
-        add("/api/v*/whatsapp/webhook/**", HttpMethod.GET);
-        add("/api/v*/whatsapp/webhook/**", HttpMethod.POST);
+        add("/v*/whatsapp/webhook/**", HttpMethod.GET);
+        add("/v*/whatsapp/webhook/**", HttpMethod.POST);
     }
 
     private void add(String path, HttpMethod httpMethod) {

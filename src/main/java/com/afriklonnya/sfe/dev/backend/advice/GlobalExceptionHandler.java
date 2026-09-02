@@ -263,12 +263,6 @@ public class GlobalExceptionHandler {
                 return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur interne du serveur", msg, request);
         }
 
-        // @ExceptionHandler(RuntimeException.class)
-        // public ResponseEntity<ErrorResponse> handleRuntimeException(RuntimeException ex, HttpServletRequest request) {
-        //         log.error("Erreur inattendue (RuntimeException) : {}", ex.getMessage(), ex);
-        //         return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur interne du serveur", ex.getMessage(), request);
-        // }
-
         @ExceptionHandler(NoSuchElementException.class)
         public ResponseEntity<ErrorResponse> handleNoSuchElement(NoSuchElementException ex, HttpServletRequest request) {
                 log.warn("Élément non trouvé : {}", ex.getMessage());
