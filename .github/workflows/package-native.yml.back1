@@ -3,7 +3,7 @@ name: Build native installers (Windows & macOS)
 on:
   push:
     branches: [ main, develop ]
-  workflow_dispatch:   # Permet un déclenchement manuel
+  workflow_dispatch:
 
 jobs:
   # ---------------- Windows MSI ----------------
@@ -39,9 +39,8 @@ jobs:
         run: |
           set -e
           msi_file=$(ls dist/*.msi)
-          package_name="sfe-afriklonnya-windows"   # ← Nouveau nom de paquet
+          package_name="sfe-afriklonnya-windows"
           version="1.0.0"
-
           echo "Upload de $msi_file"
           upload_url="${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/${package_name}/${version}/sfe-backend-windows.msi"
           curl --fail --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
@@ -72,14 +71,11 @@ jobs:
             echo "❌ Aucun JAR trouvé"
             exit 1
           fi
-
           mkdir -p dist
           echo "📦 Génération du DMG..."
           jpackage --type dmg --name "sfe-backend-macos" --app-version "1.0.0" --input target --main-jar "$jar_file" --dest dist
-          
           echo "📦 Génération du PKG..."
           jpackage --type pkg --name "sfe-backend-macos" --app-version "1.0.0" --input target --main-jar "$jar_file" --dest dist
-
           ls -l dist
 
       - name: Upload macOS Packages to GitLab Package Registry
@@ -90,17 +86,33 @@ jobs:
         run: |
           set -e
           version="1.0.0"
-
-          # Upload DMG → paquet "sfe-afriklonnya-macos-dmg"
           dmg_file=$(ls dist/*.dmg)
           echo "Upload de $dmg_file..."
           curl --fail --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
                --upload-file "$dmg_file" \
                "${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/sfe-afriklonnya-macos-dmg/${version}/sfe-backend-macos.dmg"
-
-          # Upload PKG → paquet "sfe-afriklonnya-macos-pkg"
           pkg_file=$(ls dist/*.pkg)
           echo "Upload de $pkg_file..."
           curl --fail --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
                --upload-file "$pkg_file" \
                "${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/sfe-afriklonnya-macos-pkg/${version}/sfe-backend-macos.pkg"
+
+  # ---------------- Déclenchement du pipeline GitLab ----------------
+  trigger-gitlab-pipeline:
+    needs: [windows-msi, macos-packages]
+    runs-on: ubuntu-latest
+    if: ${{ always() }}  # s'exécute même si un job précédent échoue ? Mieux: seulement si les deux réussissent
+    # Utilisez plutôt : if: ${{ success() }} pour ne déclencher que si tout est OK
+    # Nous utilisons success() par défaut, donc pas besoin de if
+    steps:
+      - name: Trigger GitLab pipeline
+        env:
+          GITLAB_URL: ${{ secrets.GITLAB_URL }}
+          GITLAB_PROJECT_ID: ${{ secrets.GITLAB_PROJECT_ID }}
+          GITLAB_TRIGGER_TOKEN: ${{ secrets.GITLAB_TRIGGER_TOKEN }}
+        run: |
+          curl -X POST \
+            --fail \
+            --header "PRIVATE-TOKEN: ${GITLAB_TRIGGER_TOKEN}" \
+            "${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/trigger/pipeline" \
+            --data "ref=main"  # ou develop selon la branche

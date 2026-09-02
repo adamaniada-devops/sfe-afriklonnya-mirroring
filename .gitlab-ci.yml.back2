@@ -1,6 +1,7 @@
 stages:
   - build
   - package
+  - download
   - deploy
   - health
 
@@ -10,15 +11,21 @@ variables:
   JAR_NAME: afriklonnya-sfe-backend-1.0.0.jar
   SERVER_JAR_PATH: /net-deploy/afrik-lonnya-sfe/backend/
   PACKAGE_NAME: sfe-backend
+  GITLAB_API_URL: "http://custom-gitlab/api/v4"   # ou ${CI_API_V4_URL}
 
-# Règle commune pour éviter la dépréciation de 'only'
-.default_rules:
+# Règles pour les jobs qui doivent s'exécuter sur push uniquement
+.rules_push:
   rules:
-    - if: $CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "develop"
+    - if: '$CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "develop")'
+
+# Règle pour le job de téléchargement (déclenché par GitHub)
+.rules_trigger:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "trigger"'
 
 # ============ Étape 1 : Build ============
 build:
-  extends: .default_rules
+  extends: .rules_push
   stage: build
   image: ${MAVEN_IMAGE}
   tags:
@@ -34,9 +41,9 @@ build:
     paths:
       - .m2/repository
 
-# ============ Étape 2 : Packaging natif ============
+# ============ Étape 2 : Packaging natif Linux ============
 linux-deb:
-  extends: .default_rules
+  extends: .rules_push
   stage: package
   image: ${MAVEN_IMAGE}
   tags:
@@ -48,13 +55,19 @@ linux-deb:
   script:
     - mkdir -p dist
     - $JAVA_HOME/bin/jpackage --type deb --name ${PACKAGE_NAME} --input target --main-jar ${JAR_NAME} --dest dist --linux-shortcut
+    - mv dist/*.deb dist/sfe-backend.deb
+    - |
+      echo "Upload de sfe-backend.deb vers le registre"
+      curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" \
+           --upload-file dist/sfe-backend.deb \
+           "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-deb/1.0.0/sfe-backend.deb"
   artifacts:
     paths:
-      - dist/*.deb
+      - dist/sfe-backend.deb
     expire_in: 1 week
 
 linux-rpm:
-  extends: .default_rules
+  extends: .rules_push
   stage: package
   image: ${MAVEN_IMAGE}
   tags:
@@ -66,15 +79,21 @@ linux-rpm:
   script:
     - mkdir -p dist
     - $JAVA_HOME/bin/jpackage --type rpm --name ${PACKAGE_NAME} --input target --main-jar ${JAR_NAME} --dest dist --linux-shortcut
+    - mv dist/*.rpm dist/sfe-backend.rpm
+    - |
+      echo "Upload de sfe-backend.rpm vers le registre"
+      curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" \
+           --upload-file dist/sfe-backend.rpm \
+           "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-rpm/1.0.0/sfe-backend.rpm"
   artifacts:
     paths:
-      - dist/*.rpm
+      - dist/sfe-backend.rpm
     expire_in: 1 week
 
-# --- Téléchargement des artefacts natifs externes (Windows/macOS) ---
+# ============ Étape 2bis : Téléchargement des paquets externes (déclenché par GitHub) ============
 download-external-packages:
-  extends: .default_rules
-  stage: package
+  extends: .rules_trigger
+  stage: download
   image: curlimages/curl:latest
   tags:
     - docker
@@ -84,9 +103,9 @@ download-external-packages:
       download_pkg() {
         local pkg_name=$1
         local file_name=$2
-        local max_retries=12
+        local max_retries=5
         local retry=0
-        local url="http://custom-gitlab/api/v4/projects/$CI_PROJECT_ID/packages/generic/$pkg_name/1.0.0/$file_name"
+        local url="${GITLAB_API_URL}/projects/$CI_PROJECT_ID/packages/generic/$pkg_name/1.0.0/$file_name"
         
         echo "📥 Téléchargement de $file_name (depuis $pkg_name)..."
         until curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" -o "external-artifacts/$file_name" "$url"; do
@@ -95,24 +114,28 @@ download-external-packages:
             echo "❌ Fichier $file_name introuvable après $max_retries tentatives"
             exit 1
           fi
-          echo "Fichier indisponible, tentative $retry/$max_retries dans 30s..."
-          sleep 30
+          echo "Fichier indisponible, tentative $retry/$max_retries dans 10s..."
+          sleep 10
         done
         echo "✅ $file_name téléchargé !"
       }
 
-      # Nouveaux noms de paquets (plus parlants)
+      # Téléchargement des paquets Windows et macOS publiés par GitHub Actions
       download_pkg "sfe-afriklonnya-windows" "sfe-backend-windows.msi"
       download_pkg "sfe-afriklonnya-macos-dmg" "sfe-backend-macos.dmg"
       download_pkg "sfe-afriklonnya-macos-pkg" "sfe-backend-macos.pkg"
+
+      # Téléchargement des paquets Linux publiés par le pipeline push
+      download_pkg "sfe-afriklonnya-linux-deb" "sfe-backend.deb"
+      download_pkg "sfe-afriklonnya-linux-rpm" "sfe-backend.rpm"
   artifacts:
     paths:
       - external-artifacts/
     expire_in: 1 week
 
-# ============ Étape 3 : Déploiement (JAR + Docker) ============
+# ============ Étape 3 : Déploiement ============
 deploy:
-  extends: .default_rules
+  extends: .rules_push
   stage: deploy
   image: ${MAVEN_IMAGE}
   tags:
@@ -149,7 +172,7 @@ deploy:
 
 # ============ Étape 4 : Healthcheck ============
 health:
-  extends: .default_rules
+  extends: .rules_push
   stage: health
   image: alpine:latest
   tags:
