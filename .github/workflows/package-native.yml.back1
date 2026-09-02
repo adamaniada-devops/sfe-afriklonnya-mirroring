@@ -39,7 +39,7 @@ jobs:
         run: |
           set -e
           msi_file=$(ls dist/*.msi)
-          package_name="sfe-backend-windows"   # ← Nouveau nom
+          package_name="sfe-afriklonnya-windows"   # ← Nouveau nom de paquet
           version="1.0.0"
 
           echo "Upload de $msi_file"
@@ -91,16 +91,16 @@ jobs:
           set -e
           version="1.0.0"
 
-          # Upload DMG → paquet "sfe-backend-macos-dmg"
+          # Upload DMG → paquet "sfe-afriklonnya-macos-dmg"
           dmg_file=$(ls dist/*.dmg)
           echo "Upload de $dmg_file..."
           curl --fail --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
                --upload-file "$dmg_file" \
-               "${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/sfe-backend-macos-dmg/${version}/sfe-backend-macos.dmg"
+               "${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/sfe-afriklonnya-macos-dmg/${version}/sfe-backend-macos.dmg"
 
-          # Upload PKG → paquet "sfe-backend-macos-pkg"
+          # Upload PKG → paquet "sfe-afriklonnya-macos-pkg"
           pkg_file=$(ls dist/*.pkg)
           echo "Upload de $pkg_file..."
           curl --fail --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
                --upload-file "$pkg_file" \
-               "${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/sfe-backend-macos-pkg/${version}/sfe-backend-macos.pkg"
+               "${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/sfe-afriklonnya-macos-pkg/${version}/sfe-backend-macos.pkg"

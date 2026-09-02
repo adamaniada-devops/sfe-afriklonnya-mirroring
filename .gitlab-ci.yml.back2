@@ -102,9 +102,9 @@ download-external-packages:
       }
 
       # Nouveaux noms de paquets (plus parlants)
-      download_pkg "sfe-backend-windows" "sfe-backend-windows.msi"
-      download_pkg "sfe-backend-macos-dmg" "sfe-backend-macos.dmg"
-      download_pkg "sfe-backend-macos-pkg" "sfe-backend-macos.pkg"
+      download_pkg "sfe-afriklonnya-windows" "sfe-backend-windows.msi"
+      download_pkg "sfe-afriklonnya-macos-dmg" "sfe-backend-macos.dmg"
+      download_pkg "sfe-afriklonnya-macos-pkg" "sfe-backend-macos.pkg"
   artifacts:
     paths:
       - external-artifacts/

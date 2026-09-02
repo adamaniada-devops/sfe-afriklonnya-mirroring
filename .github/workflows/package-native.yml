@@ -3,7 +3,7 @@ name: Build native installers (Windows & macOS)
 on:
   push:
     branches: [ main, develop ]
-  workflow_dispatch:   # Permet un déclenchement manuel
+  workflow_dispatch:
 
 jobs:
   # ---------------- Windows MSI ----------------
@@ -39,7 +39,7 @@ jobs:
         run: |
           set -e
           msi_file=$(ls dist/*.msi)
-          package_name="sfe-afriklonnya-windows"   # ← Nouveau nom de paquet
+          package_name="sfe-afriklonnya-windows"
           version="1.0.0"
 
           echo "Upload de $msi_file"
