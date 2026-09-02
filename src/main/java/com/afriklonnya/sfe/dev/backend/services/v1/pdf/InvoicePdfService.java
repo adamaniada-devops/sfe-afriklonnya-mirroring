@@ -1,0 +1,202 @@
+package com.afriklonnya.sfe.dev.backend.services.v1.pdf;
+
+import com.afriklonnya.sfe.dev.backend.dtos.pdf.InvoiceDataDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.pdf.InvoiceDataDTO.*;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.client.j2se.MatrixToImageWriter;
+import com.google.zxing.common.BitMatrix;
+import com.google.zxing.qrcode.QRCodeWriter;
+import com.openhtmltopdf.pdfboxout.PdfRendererBuilder;
+import org.springframework.stereotype.Service;
+
+import java.io.ByteArrayOutputStream;
+import java.math.BigDecimal;
+import java.text.NumberFormat;
+import java.util.Base64;
+import java.util.Locale;
+
+@Service
+public class InvoicePdfService {
+
+    public byte[] generatePdf(InvoiceDataDTO data) throws Exception {
+        String qrCodeBase64 = generateQRCodeBase64(data.getSecurity().getQrCodeUrl());
+        String htmlContent = buildHtml(data, qrCodeBase64);
+
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        PdfRendererBuilder builder = new PdfRendererBuilder();
+        builder.useFastMode();
+        builder.withHtmlContent(htmlContent, "/");
+        builder.toStream(out);
+        builder.run();
+        return out.toByteArray();
+    }
+
+    private String generateQRCodeBase64(String data) throws Exception {
+        QRCodeWriter qrCodeWriter = new QRCodeWriter();
+        BitMatrix bitMatrix = qrCodeWriter.encode(data, BarcodeFormat.QR_CODE, 200, 200);
+        ByteArrayOutputStream qrOut = new ByteArrayOutputStream();
+        MatrixToImageWriter.writeToStream(bitMatrix, "PNG", qrOut);
+        return Base64.getEncoder().encodeToString(qrOut.toByteArray());
+    }
+
+    private String buildHtml(InvoiceDataDTO data, String qrCodeBase64) {
+        CompanyInfo company = data.getCompany();
+        ClientInfo client = data.getClient();
+        SecurityInfo sec = data.getSecurity();
+
+        // Construction des lignes d'articles
+        StringBuilder itemsHtml = new StringBuilder();
+        for (InvoiceItem item : data.getItems()) {
+            itemsHtml.append("<tr>")
+                    .append("<td style=\"text-align: center;\">").append(item.getNumero()).append("</td>")
+                    .append("<td>").append(item.getDesignation()).append("</td>")
+                    .append("<td style=\"text-align: right;\">").append(item.getPrixUnitaire()).append("</td>")
+                    .append("<td style=\"text-align: center;\">").append(item.getQuantite()).append("</td>")
+                    .append("<td style=\"text-align: right;\">").append(item.getMontant()).append("</td>")
+                    .append("</tr>");
+        }
+
+        // ---- MENTIONS LÉGALES DYNAMIQUES ----
+        StringBuilder headerLines = new StringBuilder();
+
+        // DUPLICATA (en rouge, gras)
+        if (data.isDuplicate()) {
+            headerLines.append("<div style=\"color: red; font-weight: bold; font-size: 18px; text-align: center; margin: 10px 0;\">DUPLICATA</div>");
+        }
+
+        // FACTURE D'AVOIR (avec nature)
+        if (data.isAvoir()) {
+            String avoirLabel = data.getAvoirNatureLabel() != null && !data.getAvoirNatureLabel().isEmpty()
+                    ? " (" + data.getAvoirNatureLabel() + ")"
+                    : "";
+            headerLines.append("<div style=\"color: #C00000; font-weight: bold; font-size: 16px; text-align: center; margin: 5px 0;\">FACTURE D'AVOIR").append(avoirLabel).append("</div>");
+        }
+
+        // EXPORTATION
+        if (data.isExportation()) {
+            headerLines.append("<div style=\"color: #1E4E79; font-weight: bold; font-size: 14px; text-align: center; margin: 5px 0;\">EXPORTATION</div>");
+        }
+
+        // ACOMPTE
+        if (data.isAcompte()) {
+            headerLines.append("<div style=\"color: #7030A0; font-weight: bold; font-size: 14px; text-align: center; margin: 5px 0;\">D'ACOMPTE</div>");
+        }
+
+        // Timbre quittance (si règlement en espèces)
+        String timbreHtml = "";
+        if (data.getTimbreQuittance() != null && data.getTimbreQuittance().compareTo(BigDecimal.ZERO) > 0) {
+            String timbreFormatted = NumberFormat.getNumberInstance(Locale.FRENCH)
+                    .format(data.getTimbreQuittance()) + " FCFA";
+            timbreHtml = "<div style=\"text-align: right; font-size: 11px; margin-top: 5px; font-weight: bold;\">" +
+                    "Montant timbre quittance : " + timbreFormatted +
+                    "</div>";
+        }
+
+        // Détermination du titre de la facture
+        String invoiceTitle = "FACTURE DE VENTE";
+        if (data.isAvoir()) invoiceTitle = "FACTURE D'AVOIR";
+        else if (data.isAcompte()) invoiceTitle = "FACTURE D'ACOMPTE";
+        else if (data.isExportation() && !data.isAcompte()) invoiceTitle = "FACTURE D'EXPORTATION";
+
+        // ---- TEMPLATE HTML COMPLET ----
+        return "<!DOCTYPE html>\n" +
+                "<html lang=\"fr\">\n" +
+                "<head>\n" +
+                "    <meta charset=\"UTF-8\"/>\n" +
+                "    <title>Facture électronique certifiée N°" + data.getInvoiceNumber() + "</title>\n" +
+                "    <style>\n" +
+                "        @page { size: A4; margin: 1cm; }\n" +
+                "        body { font-family: 'Helvetica', 'Arial', sans-serif; color: #333; line-height: 1.3; font-size: 11px; }\n" +
+                "        .invoice-box { border: 3px solid #5B9BD5; border-radius: 20px; padding: 20px; margin-bottom: 20px; }\n" +
+                "        .header-table, .item-table { width: 100%; border-collapse: collapse; }\n" +
+                "        .client-section { width: 40%; border: 1px solid #CCC; vertical-align: top; }\n" +
+                "        .client-header { background-color: #808080; color: white; padding: 5px; font-weight: bold; text-align: center; }\n" +
+                "        .invoice-title { text-align: center; font-weight: bold; font-size: 16px; margin-top: 15px; margin-bottom: 5px; }\n" +
+                "        .item-table th { background-color: #D9D9D9; border: 1px solid #999; padding: 6px; text-align: center; }\n" +
+                "        .item-table td { border: 1px solid #CCC; padding: 6px; vertical-align: middle; }\n" +
+                "        .total-section { text-align: right; font-size: 18px; font-weight: bold; margin-top: 25px; text-decoration: underline; }\n" +
+                "        .security-box { border: 2px solid #70AD47; border-radius: 12px; padding: 10px; margin-top: 30px; }\n" +
+                "        .security-title { text-align: center; font-size: 10px; font-weight: bold; margin-bottom: 8px; }\n" +
+                "        .qr-code { width: 110px; height: 110px; }\n" +
+                "        .client-label { white-space: nowrap; font-weight: bold; }\n" +
+                "    </style>\n" +
+                "</head>\n" +
+                "<body>\n" +
+                "    <div class=\"invoice-box\">\n" +
+                "        <table class=\"header-table\">\n" +
+                "            <tr>\n" +
+                "                <td style=\"width: 60%; vertical-align: top;\">\n" +
+                "                    <b>" + company.getName() + "</b><br/>\n" +
+                "                    Point de vente : " + company.getPointVente() + "<br/>\n" +
+                "                    IFU : " + company.getIfu() + "<br/>\n" +
+                "                    " + company.getAdresse() + "<br/>\n" +
+                "                    Opérateur : " + company.getOperateur() + "\n" +
+                "                </td>\n" +
+                "                <td class=\"client-section\">\n" +
+                "                    <div class=\"client-header\">CLIENT</div>\n" +
+                "                    <table style=\"width:100%; border-collapse: collapse;\">\n" +
+                "                        <tr>\n" +
+                "                            <td style=\"width:65%; vertical-align: top; padding: 5px;\">\n" +
+                "                                <div><strong>Type :</strong> " + client.getType() + "</div>\n" +
+                "                                <div><strong>Nom :</strong> " + client.getNom() + "</div>\n" +
+                "                                <div><strong>IFU :</strong> " + client.getIfu() + "</div>\n" +
+                "                                <div><strong>RCCM :</strong> " + client.getRccm() + "</div>\n" +
+                "                                <div><strong>Adresse :</strong> " + client.getAdresse() + "</div>\n" +
+                "                                <div><strong>Contact :</strong> " + client.getContact() + "</div>\n" +
+                "                            </td>\n" +
+                "                            <td style=\"width:35%; vertical-align: middle; text-align: center;\">\n" +
+                "                                " + (client.getTypeClientLibelle() != null ? "<span class=\"client-label\">" + client.getTypeClientLibelle() + "</span>" : "") + "\n" +
+                "                            </td>\n" +
+                "                        </tr>\n" +
+                "                    </table>\n" +
+                "                </td>\n" +
+                "            </tr>\n" +
+                "        </table>\n" +
+                "        <!-- MENTIONS LÉGALES -->\n" +
+                headerLines.toString() +
+                "        <div class=\"invoice-title\">" + invoiceTitle + "</div>\n" +
+                "        <div style=\"text-align: center;\">Facture # " + data.getInvoiceNumber() + "</div>\n" +
+                "        <table class=\"item-table\" style=\"margin-top: 15px;\">\n" +
+                "            <thead>\n" +
+                "                <tr>\n" +
+                "                    <th style=\"width: 8%;\">#</th>\n" +
+                "                    <th style=\"width: 45%; text-align: left;\">Désignation</th>\n" +
+                "                    <th style=\"width: 20%;\">Prix unitaire</th>\n" +
+                "                    <th style=\"width: 12%;\">Quantité</th>\n" +
+                "                    <th style=\"width: 15%;\">Montant</th>\n" +
+                "                </tr>\n" +
+                "            </thead>\n" +
+                "            <tbody>\n" +
+                itemsHtml.toString() +
+                "            </tbody>\n" +
+                "        </table>\n" +
+                "        <div class=\"total-section\">Total TTC : " + data.getTotalTTC() + "</div>\n" +
+                timbreHtml +
+                "    </div>\n" +
+                "    <div class=\"security-box\">\n" +
+                "        <div class=\"security-title\">--- ÉLÉMENTS DE SÉCURITÉ DE LA FACTURE ÉLECTRONIQUE CERTIFIÉE ---</div>\n" +
+                "        <table width=\"100%\" style=\"border-collapse: collapse;\">\n" +
+                "            <tr>\n" +
+                "                <td style=\"width: 25%; text-align: center;\">\n" +
+                "                    <img src=\"data:image/png;base64," + qrCodeBase64 + "\" class=\"qr-code\" alt=\"QR Code\"/>\n" +
+                "                </td>\n" +
+                "                <td style=\"vertical-align: middle; font-size: 9px;\">\n" +
+                "                    Code SECEF/DGI : <b style=\"font-size: 11px;\">" + sec.getCodeSecef() + "</b><br/>\n" +
+                "                    SECEF NIM : " + sec.getNim() + "<br/>\n" +
+                "                    SECEF Compteurs : " + sec.getCompteurs() + "<br/>\n" +
+                "                    SECEF Heure : " + sec.getHeure() + "\n" +
+                "                </td>\n" +
+                "                <td style=\"vertical-align: bottom; font-weight: bold; font-size: 12px;\">ISF: " + sec.getIsf() + "</td>\n" +
+                "            </tr>\n" +
+                "        </table>\n" +
+                "    </div>\n" +
+                "    <div style=\"text-align: center; margin-top: 15px; font-size: 9px;\">\n" +
+                "        Service d'impôts : Central CDI - Régime d'imposition : " + data.getRegimeImposition() + "\n" +
+                "    </div>\n" +
+                "    <div style=\"text-align: center; margin-top: 5px; font-size: 9px;\">\n" +
+                "        Compte(s) Bancaire(s) : " + data.getComptesBancaires() + "\n" +
+                "    </div>\n" +
+                "</body>\n" +
+                "</html>";
+    }
+}

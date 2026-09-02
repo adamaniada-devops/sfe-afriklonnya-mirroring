@@ -1,0 +1,99 @@
+name: Build native installers (Windows & macOS)
+
+on:
+  push:
+    branches: [ main, develop ]
+  workflow_dispatch:   # Permet un déclenchement manuel
+
+jobs:
+  # ---------------- Windows MSI ----------------
+  windows-msi:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Verify WiX Toolset
+        shell: powershell
+        run: |
+          # WiX 3.x est généralement installé sur windows-latest
+          candle -? | Out-Null
+          light -? | Out-Null
+
+      - name: Build with Maven (skip tests)
+        run: mvn clean package -DskipTests -B
+
+      - name: Generate MSI with jpackage
+        shell: powershell
+        run: |
+          $jar = Get-ChildItem target\*.jar | Select-Object -First 1
+          if (-not $jar) { throw "Aucun JAR trouvé dans target/" }
+          jpackage --type msi --name "SFE-Backend" --input target --main-jar $jar.Name --dest dist --win-menu --win-shortcut
+          Get-ChildItem dist
+
+      - name: Upload MSI to GitLab Package Registry
+        shell: bash
+        env:
+          GITLAB_URL: ${{ secrets.GITLAB_URL }}
+          GITLAB_PROJECT_ID: ${{ secrets.GITLAB_PROJECT_ID }}
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+        run: |
+          set -e
+          msi_file=$(ls dist/*.msi)
+          package_name="sfe-backend-windows"
+          version="1.0.0"
+
+          echo "Upload de $msi_file"
+          upload_url="${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/${package_name}/${version}/$(basename $msi_file)"
+          curl --fail --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+               --upload-file "$msi_file" \
+               "$upload_url"
+
+  # ---------------- macOS DMG & PKG ----------------
+  macos-packages:
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        type: [dmg, pkg]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Build with Maven (skip tests)
+        run: mvn clean package -DskipTests -B
+
+      - name: Generate ${{ matrix.type }} with jpackage
+        run: |
+          jar_file=$(ls target/*.jar | head -1)
+          if [ -z "$jar_file" ]; then echo "Aucun JAR trouvé"; exit 1; fi
+          jpackage --type ${{ matrix.type }} --name "SFE-Backend" --input target --main-jar "$(basename $jar_file)" --dest dist
+          ls -la dist
+
+      - name: Upload ${{ matrix.type }} to GitLab Package Registry
+        env:
+          GITLAB_URL: ${{ secrets.GITLAB_URL }}
+          GITLAB_PROJECT_ID: ${{ secrets.GITLAB_PROJECT_ID }}
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+        run: |
+          set -e
+          file=$(ls dist/*.${{ matrix.type }})
+          package_name="sfe-backend-macos"
+          version="1.0.0"
+
+          echo "Upload de $file"
+          upload_url="${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/${package_name}/${version}/$(basename $file)"
+          curl --fail --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+               --upload-file "$file" \
+               "$upload_url"

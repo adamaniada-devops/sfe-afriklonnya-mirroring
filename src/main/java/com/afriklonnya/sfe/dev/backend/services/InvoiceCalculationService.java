@@ -1,0 +1,147 @@
+package com.afriklonnya.sfe.dev.backend.services;
+
+import com.afriklonnya.sfe.dev.backend.entities.Invoice;
+import com.afriklonnya.sfe.dev.backend.entities.InvoiceLine;
+import com.afriklonnya.sfe.dev.backend.enums.PriceMode;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+
+@Service
+@Slf4j
+public class InvoiceCalculationService {
+
+    /**
+     * Calcule tous les montants d'une facture (lignes, totaux, PSVB)
+     * et arrondit conformément aux exigences 6.1 à 6.10.
+     */
+    public Invoice calculateInvoice(Invoice invoice) {
+        if (invoice.getLines() == null || invoice.getLines().isEmpty()) {
+            throw new IllegalStateException("La facture doit contenir au moins une ligne.");
+        }
+        if (invoice.getPriceMode() == null) {
+            throw new IllegalStateException("Le mode de prix (HT ou TTC) est obligatoire.");
+        }
+
+        // 1. Calcul de chaque ligne
+        for (InvoiceLine line : invoice.getLines()) {
+            calculateLine(invoice.getPriceMode(), line);
+        }
+
+        // 2. Somme des totaux
+        BigDecimal totalHT  = BigDecimal.ZERO;
+        BigDecimal totalTTC = BigDecimal.ZERO;
+        BigDecimal totalVAT = BigDecimal.ZERO;
+
+        for (InvoiceLine line : invoice.getLines()) {
+            totalHT  = totalHT.add(line.getLineAmountHT());
+            totalTTC = totalTTC.add(line.getLineAmountTTC());
+            totalVAT = totalVAT.add(line.getVatAmount());
+        }
+
+        // Arrondi final des totaux à 2 décimales (exigence 6.2)
+        invoice.setTotalHT(totalHT.setScale(2, RoundingMode.HALF_UP));
+        invoice.setTotalTTC(totalTTC.setScale(2, RoundingMode.HALF_UP));
+        invoice.setTotalVAT(totalVAT.setScale(2, RoundingMode.HALF_UP));
+
+        // 3. Calcul du timbre quittance (si règlement en espèces) – à implémenter selon les règles
+        // invoice.setTimbreQuittance(...);
+
+        // 4. Calcul du PSVB (exigence 6.10)
+        calculatePSVB(invoice);
+
+        return invoice;
+    }
+
+    /**
+     * Calcule une ligne de facture en fonction du mode de prix (HT ou TTC).
+     * Respecte les exigences 6.1, 6.2, 6.3, 6.5, 6.6, 6.7, 6.8, 6.9.
+     */
+    private void calculateLine(PriceMode priceMode, InvoiceLine line) {
+        // Préparation des données avec les bonnes échelles (exigence 6.1)
+        BigDecimal qty = line.getQuantity().setScale(4, RoundingMode.HALF_UP);
+        BigDecimal unitPrice = line.getUnitPriceHT().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal vatRate = line.getVatRate() != null
+                ? line.getVatRate().setScale(2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO;
+        BigDecimal discount = line.getDiscountAmount() != null ? line.getDiscountAmount() : BigDecimal.ZERO;
+        BigDecimal specificTax = line.getSpecificTax() != null ? line.getSpecificTax() : BigDecimal.ZERO;
+
+        // --- Mode HT (exigence 6.3, 6.6, 6.9) ---
+        if (priceMode == PriceMode.HT) {
+            // Montant HT brut = Qté × PU HT
+            BigDecimal grossHT = qty.multiply(unitPrice);
+            // Application de la remise sur le HT
+            BigDecimal discountAmount = grossHT.multiply(discount)
+                    .divide(new BigDecimal("100"), 4, RoundingMode.HALF_UP);
+            BigDecimal lineAmountHT = grossHT.subtract(discountAmount);
+
+            // Base TVA = HT + taxe spécifique (exigence 6.9)
+            BigDecimal vatBase = lineAmountHT.add(specificTax);
+
+            // Calcul de la TVA (exigence 6.7)
+            BigDecimal vatAmount = vatBase.multiply(vatRate)
+                    .divide(new BigDecimal("100"), 6, RoundingMode.HALF_UP);
+            // Arrondi supérieur de la TVA (exigence 6.7)
+            vatAmount = vatAmount.setScale(2, RoundingMode.CEILING);
+
+            // TTC = HT + TVA arrondie
+            BigDecimal lineAmountTTC = lineAmountHT.add(vatAmount);
+
+            // Sauvegarde avec 2 décimales (exigence 6.2)
+            line.setLineAmountHT(lineAmountHT.setScale(2, RoundingMode.HALF_UP));
+            line.setVatAmount(vatAmount);
+            line.setLineAmountTTC(lineAmountTTC.setScale(2, RoundingMode.HALF_UP));
+        }
+
+        // --- Mode TTC (exigence 6.3, 6.6, 6.7) ---
+        else { // PriceMode.TTC
+            // Montant TTC brut = Qté × PU TTC
+            BigDecimal grossTTC = qty.multiply(unitPrice);
+            // Application de la remise sur le TTC
+            BigDecimal discountAmount = grossTTC.multiply(discount)
+                    .divide(new BigDecimal("100"), 4, RoundingMode.HALF_UP);
+            BigDecimal lineAmountTTC = grossTTC.subtract(discountAmount);
+
+            // Extraction du HT : HT = TTC / (1 + taux_TVA/100)
+            BigDecimal divisor = BigDecimal.ONE.add(vatRate.divide(new BigDecimal("100"), 6, RoundingMode.HALF_UP));
+            BigDecimal lineAmountHT = lineAmountTTC.divide(divisor, 6, RoundingMode.HALF_UP);
+
+            // TVA = TTC - HT
+            BigDecimal vatAmount = lineAmountTTC.subtract(lineAmountHT);
+            // Arrondi supérieur de la TVA (exigence 6.7)
+            vatAmount = vatAmount.setScale(2, RoundingMode.CEILING);
+
+            // Ajustement du HT pour garantir HT + TVA = TTC (exigence 6.7)
+            lineAmountHT = lineAmountTTC.subtract(vatAmount);
+            lineAmountHT = lineAmountHT.setScale(2, RoundingMode.HALF_UP);
+
+            // Sauvegarde
+            line.setLineAmountHT(lineAmountHT);
+            line.setVatAmount(vatAmount);
+            line.setLineAmountTTC(lineAmountTTC.setScale(2, RoundingMode.HALF_UP));
+        }
+
+        // Conserver les valeurs pour affichage (exigence 6.8)
+        line.setSpecificTax(specificTax.setScale(2, RoundingMode.HALF_UP));
+        line.setDiscountAmount(discount.setScale(2, RoundingMode.HALF_UP));
+        line.setVatRate(vatRate.setScale(2, RoundingMode.HALF_UP));
+    }
+
+    /**
+     * Exigence 6.10 : Calcul du PSVB sur le total TTC.
+     */
+    private void calculatePSVB(Invoice invoice) {
+        if (invoice.getPsvbGroup() != null && invoice.getTotalTTC() != null) {
+            BigDecimal rate = invoice.getPsvbGroup().getTaxRate(); // ex: 2.0
+            BigDecimal psvbAmount = invoice.getTotalTTC()
+                    .multiply(rate)
+                    .divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
+            // À ajouter à Invoice : champ psvbAmount (BigDecimal)
+            // invoice.setPsvbAmount(psvbAmount);
+        }
+        // Sinon, pas de PSVB
+    }
+}

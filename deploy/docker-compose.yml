@@ -1,0 +1,60 @@
+name: afriklonnya-sfe-backend
+
+services:
+  redis-afriklonnya-sfe-backend:
+    image: redis:7-alpine
+    container_name: redis-afriklonnya-sfe-backend
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    networks:
+      - afriklonnya-network
+    tmpfs:
+      - /tmp
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  app-afriklonnya-sfe-backend:
+    build: .
+    container_name: app-afriklonnya-sfe-backend
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - JAVA_TOOL_OPTIONS=-Djava.security.egd=file:/dev/./urandom
+      - SPRING_DATA_REDIS_HOST=redis-afriklonnya-sfe-backend
+      - SPRING_DATA_REDIS_PORT=6379
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://host-gateway:5432/afriklonnya_sfe_db
+      - SPRING_DATASOURCE_USERNAME=${DB_USERNAME}
+      - SPRING_DATASOURCE_PASSWORD=${DB_PASSWORD}
+    extra_hosts:
+      - "host-gateway:host-gateway"
+    depends_on:
+      redis-afriklonnya-sfe-backend:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/appuser
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - afriklonnya-network
+      - app-net
+
+networks:
+  afriklonnya-network:
+    driver: bridge
+  app-net:
+    external: true
+    name: app-net
+
+volumes:
+  redis_data:
+    name: afriklonnya_redis_data

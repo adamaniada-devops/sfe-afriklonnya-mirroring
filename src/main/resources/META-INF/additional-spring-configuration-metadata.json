@@ -1,0 +1,77 @@
+{"properties": [
+  {
+    "name": "jwt.private-key",
+    "type": "java.lang.String",
+    "description": "A description for 'jwt.private-key'"
+  },
+  {
+    "name": "jwt.public-key",
+    "type": "java.lang.String",
+    "description": "A description for 'jwt.public-key'"
+  },
+  {
+    "name": "jwt.token-validity-ms",
+    "type": "java.lang.String",
+    "description": "A description for 'jwt.token-validity-ms'"
+  },
+  {
+    "name": "sfe.mcf.mode",
+    "type": "java.lang.String",
+    "description": "A description for 'sfe.mcf.mode'"
+  },
+  {
+    "name": "sfe.mcf.serial.port-name",
+    "type": "java.lang.String",
+    "description": "A description for 'sfe.mcf.serial.port-name'"
+  },
+  {
+    "name": "sfe.mcf.serial.baud-rate",
+    "type": "java.lang.String",
+    "description": "A description for 'sfe.mcf.serial.baud-rate'"
+  },
+  {
+    "name": "sfe.mcf.serial.data-bits",
+    "type": "java.lang.String",
+    "description": "A description for 'sfe.mcf.serial.data-bits'"
+  },
+  {
+    "name": "sfe.mcf.serial.stop-bits",
+    "type": "java.lang.String",
+    "description": "A description for 'sfe.mcf.serial.stop-bits'"
+  },
+  {
+    "name": "sfe.mcf.serial.parity",
+    "type": "java.lang.String",
+    "description": "A description for 'sfe.mcf.serial.parity'"
+  },
+  {
+    "name": "sfe.mcf.network.host",
+    "type": "java.lang.String",
+    "description": "A description for 'sfe.mcf.network.host'"
+  },
+  {
+    "name": "sfe.mcf.network.port",
+    "type": "java.lang.String",
+    "description": "A description for 'sfe.mcf.network.port'"
+  },
+  {
+    "name": "sfe.mcf.network.timeout-ms",
+    "type": "java.lang.String",
+    "description": "A description for 'sfe.mcf.network.timeout-ms'"
+  },
+  {
+    "name": "license.private-key",
+    "type": "java.lang.String",
+    "description": "A description for 'license.private-key'"
+  },
+  {
+    "name": "license.public-key",
+    "type": "java.lang.String",
+    "description": "A description for 'license.public-key'"
+  },
+  {
+    "name": "license.load-private-key",
+    "type": "java.lang.String",
+    "description": "A description for 'license.load-private-key'"
+  }
+]}

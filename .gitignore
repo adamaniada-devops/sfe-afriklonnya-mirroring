@@ -1,0 +1,48 @@
+# Environnement
+.env
+# .env.*
+# .env.local
+
+# Build Maven
+target/
+.mvn/
+HELP.md
+
+# Artefacts de packaging (jpackage, etc.)
+dist/
+external-artifacts/
+*.deb
+*.rpm
+*.msi
+*.dmg
+*.pkg
+runtime/
+
+# Logs
+logs/
+*.log
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
+.apt_generated
+.factorypath
+.springBeans
+.sts4-cache
+
+# Fichiers système
+.DS_Store
+Thumbs.db
+
+# Base de données locale
+*.db
+*.h2.db
+
+# Fichiers temporaires
+*.tmp
+*.bak
+*.swp

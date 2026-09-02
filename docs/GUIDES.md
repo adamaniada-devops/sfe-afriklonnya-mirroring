@@ -1,0 +1,2 @@
+- ssh-keygen -t ed25519 -C "AfrikLonnya Gitlab Auto Deploy" -f ~/.ssh/id_ed25519_af_auto_deploy
+- 

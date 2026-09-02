@@ -1,0 +1,159 @@
+package com.afriklonnya.sfe.dev.backend.entities;
+
+import com.afriklonnya.sfe.dev.backend.entities.commons.IdentifiableEntity;
+import com.afriklonnya.sfe.dev.backend.entities.embeddables.SecurityElements;
+import com.afriklonnya.sfe.dev.backend.entities.embeddables.SystemInfo;
+import com.afriklonnya.sfe.dev.backend.enums.AvoirNature;
+import com.afriklonnya.sfe.dev.backend.enums.InvoiceStatus;
+import com.afriklonnya.sfe.dev.backend.enums.InvoiceType;
+import com.afriklonnya.sfe.dev.backend.enums.PriceMode;
+
+import jakarta.persistence.*;
+import lombok.*;
+import lombok.experimental.SuperBuilder;
+import org.hibernate.annotations.SQLDelete;
+import org.hibernate.annotations.Where;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
+@Entity
+@Table(name = "sfe_invoices", indexes = {
+    @Index(columnList = "invoice_number, year", unique = true),
+    @Index(columnList = "issue_date_time"),
+    @Index(columnList = "taxpayer_id"),
+    @Index(columnList = "point_of_sale_id")
+})
+@SQLDelete(sql = "UPDATE sfe_invoices SET is_deleted = true WHERE id = ?")
+@Where(clause = "is_deleted = false")
+@Getter 
+@Setter
+@NoArgsConstructor 
+@AllArgsConstructor
+@SuperBuilder
+public class Invoice extends IdentifiableEntity {
+
+    // --- IDENTIFICATION DE LA FACTURE ---
+    
+    @Column(name = "invoice_number", length = 50, nullable = false)
+    private String invoiceNumber;
+    
+    @Column(nullable = false)
+    private Integer year;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "invoice_type", nullable = false, length = 2)
+    private InvoiceType invoiceType;
+    
+    @Column(name = "is_duplicate", nullable = false)
+    private boolean duplicate;
+
+    @Column(name = "issue_date_time", nullable = false)
+    private LocalDateTime issueDateTime;
+
+    @Column(name = "operator_name")
+    private String operatorName;
+
+    // --- LIENS ORGANISATIONNELS ---
+    
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "taxpayer_id", nullable = false)
+    private Taxpayer taxpayer;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "point_of_sale_id", nullable = false)
+    private PointOfSale pointOfSale;
+
+    // --- INFORMATIONS CLIENT ---
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "customer_id", nullable = false)
+    private Customer customer;
+
+    // --- MODE DE PRIX (HT ou TTC) - exigence 6.4 ---
+    @Enumerated(EnumType.STRING)
+    @Column(name = "price_mode", nullable = false, length = 3)
+    private PriceMode priceMode;
+
+    // --- LIGNES DE FACTURE (relation OneToMany) ---
+    @OneToMany(mappedBy = "invoice", cascade = CascadeType.ALL, orphanRemoval = true)
+    @Builder.Default
+    private List<InvoiceLine> lines = new ArrayList<>();
+
+    // --- COMMENTAIRES (relation OneToMany) ---
+    @OneToMany(mappedBy = "invoice", cascade = CascadeType.ALL, orphanRemoval = true)
+    @Builder.Default
+    private List<CommentLine> comments = new ArrayList<>();
+
+    // --- TOTAUX ---
+    @Column(name = "total_ht", precision = 19, scale = 4)
+    private BigDecimal totalHT;
+
+    @Column(name = "total_vat", precision = 19, scale = 4)
+    private BigDecimal totalVAT;
+
+    @Column(name = "total_ttc", precision = 19, scale = 4)
+    private BigDecimal totalTTC;
+
+    @Column(name = "timbre_quittance", precision = 19, scale = 4)
+    private BigDecimal timbreQuittance;
+
+    @Column(name = "total_amount_in_words", length = 500)
+    private String totalAmountInWords;
+
+    // RÉSUMÉ TAXES (TVA) - devient nullable
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "tax_group_id")  // plus de nullable = false
+    private TaxGroup taxGroup;
+
+    // RÉSUMÉ PSVB (obligatoire selon votre métier, on garde nullable = false si nécessaire)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "psvb_group_id", nullable = false)
+    private WithholdingTaxGroup psvbGroup;
+
+    // --- ÉLÉMENTS DE SÉCURITÉ ---
+    @Embedded
+    private SecurityElements securityElements;
+
+    // --- INFOS SYSTÈME ---
+    @Embedded
+    private SystemInfo systemInfo;
+
+    // --- RÉFÉRENCE ORIGINAL (pour avoirs / duplicata) ---
+    @Column(name = "original_invoice_number")
+    private String originalInvoiceNumber;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "avoir_nature")
+    private AvoirNature avoirNature;
+
+    // --- ÉTAT DE LA FACTURE ---
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", nullable = false, length = 20)
+    @Builder.Default
+    private InvoiceStatus status = InvoiceStatus.PENDING_SIGNATURE;
+
+    // --- PAIEMENTS (relation OneToMany) ---
+    @OneToMany(mappedBy = "invoice", cascade = CascadeType.ALL, orphanRemoval = true)
+    @Builder.Default
+    private List<Payment> payments = new ArrayList<>();
+
+    // --- VALIDATION ---
+    @PrePersist
+    @PreUpdate
+    public void validate() {
+        if (invoiceNumber == null || invoiceNumber.isBlank()) {
+            throw new IllegalStateException("Le numéro de facture est obligatoire.");
+        }
+        if (invoiceType == null) {
+            throw new IllegalStateException("Le type de facture est obligatoire.");
+        }
+        if (priceMode == null) {
+            throw new IllegalStateException("Le mode de prix (HT ou TTC) est obligatoire.");
+        }
+        if (issueDateTime == null) {
+            this.issueDateTime = LocalDateTime.now();
+        }
+    }
+}
