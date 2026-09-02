@@ -81,18 +81,40 @@ download-external-packages:
     - docker
   script:
     - mkdir -p external-artifacts
+    - max_retries=12
+    - retry=0
     - |
-      curl --fail --header "PRIVATE-TOKEN: ${GITLAB_PACKAGE_TOKEN}" \
-        -o external-artifacts/sfe-backend-windows.msi \
-        "http://custom-gitlab/api/v4/projects/${CI_PROJECT_ID}/packages/generic/sfe-backend-windows/1.0.0/sfe-backend-windows.msi"
+      until curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" -o external-artifacts/sfe-backend-windows.msi "http://custom-gitlab/api/v4/projects/$CI_PROJECT_ID/packages/generic/sfe-backend-windows/1.0.0/sfe-backend-windows.msi"; do
+        retry=$((retry+1))
+        if [ $retry -ge $max_retries ]; then
+          echo "❌ Fichier MSI introuvable après $max_retries tentatives"
+          exit 1
+        fi
+        echo "Fichier pas encore disponible, nouvelle tentative dans 30s ($retry/$max_retries)"
+        sleep 30
+      done
+    - retry=0
     - |
-      curl --fail --header "PRIVATE-TOKEN: ${GITLAB_PACKAGE_TOKEN}" \
-        -o external-artifacts/sfe-backend-macos.dmg \
-        "http://custom-gitlab/api/v4/projects/${CI_PROJECT_ID}/packages/generic/sfe-backend-macos/1.0.0/sfe-backend-macos.dmg"
+      until curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" -o external-artifacts/sfe-backend-macos.dmg "http://custom-gitlab/api/v4/projects/$CI_PROJECT_ID/packages/generic/sfe-backend-macos/1.0.0/sfe-backend-macos.dmg"; do
+        retry=$((retry+1))
+        if [ $retry -ge $max_retries ]; then
+          echo "❌ Fichier DMG introuvable après $max_retries tentatives"
+          exit 1
+        fi
+        echo "Fichier pas encore disponible, nouvelle tentative dans 30s ($retry/$max_retries)"
+        sleep 30
+      done
+    - retry=0
     - |
-      curl --fail --header "PRIVATE-TOKEN: ${GITLAB_PACKAGE_TOKEN}" \
-        -o external-artifacts/sfe-backend-macos.pkg \
-        "http://custom-gitlab/api/v4/projects/${CI_PROJECT_ID}/packages/generic/sfe-backend-macos/1.0.0/sfe-backend-macos.pkg"
+      until curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" -o external-artifacts/sfe-backend-macos.pkg "http://custom-gitlab/api/v4/projects/$CI_PROJECT_ID/packages/generic/sfe-backend-macos/1.0.0/sfe-backend-macos.pkg"; do
+        retry=$((retry+1))
+        if [ $retry -ge $max_retries ]; then
+          echo "❌ Fichier PKG introuvable après $max_retries tentatives"
+          exit 1
+        fi
+        echo "Fichier pas encore disponible, nouvelle tentative dans 30s ($retry/$max_retries)"
+        sleep 30
+      done
   artifacts:
     paths:
       - external-artifacts/
@@ -172,4 +194,3 @@ health:
 
 
 
-    
