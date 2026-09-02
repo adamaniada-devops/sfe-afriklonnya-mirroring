@@ -8,3 +8,6 @@ cd "/c/Users/amada/Downloads/projets/Afrik Lonnya/SFE - Afrik Lonnya/dev.backend
 
 openssl genrsa -out afriklonnya_sfe_licences_private_key.pem 2048
 openssl rsa -pubout -in afriklonnya_sfe_licences_private_key.pem -out afriklonnya_sfe_public_key.pem
+
+
+ssh-keygen -t ed25519 -C "adama.niada.devops@gmail.com" -f "%USERPROFILE%/.ssh/id_ed25519_gsfd_demo"
