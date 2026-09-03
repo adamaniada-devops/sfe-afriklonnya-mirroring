@@ -101,18 +101,15 @@ jobs:
   trigger-gitlab-pipeline:
     needs: [windows-msi, macos-packages]
     runs-on: ubuntu-latest
-    if: ${{ always() }}  # s'exécute même si un job précédent échoue ? Mieux: seulement si les deux réussissent
-    # Utilisez plutôt : if: ${{ success() }} pour ne déclencher que si tout est OK
-    # Nous utilisons success() par défaut, donc pas besoin de if
     steps:
       - name: Trigger GitLab pipeline
         env:
           GITLAB_URL: ${{ secrets.GITLAB_URL }}
           GITLAB_PROJECT_ID: ${{ secrets.GITLAB_PROJECT_ID }}
-          GITLAB_TRIGGER_TOKEN: ${{ secrets.GITLAB_TRIGGER_TOKEN }}
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          curl -X POST \
-            --fail \
-            --header "PRIVATE-TOKEN: ${GITLAB_TRIGGER_TOKEN}" \
-            "${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/trigger/pipeline" \
-            --data "ref=main"  # ou develop selon la branche
+          curl --fail -X POST \
+            --form "token=${GITLAB_TOKEN}" \
+            --form "ref=${REF_NAME}" \
+            "${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/trigger/pipeline"

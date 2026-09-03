@@ -1,9 +1,7 @@
 package com.afriklonnya.sfe.dev.backend.configs.securities;
 
-import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -64,12 +62,12 @@ public class SecurityConfig {
                 auth.requestMatchers(request -> {
                     String path = request.getRequestURI();
                     return "GET".equals(request.getMethod()) &&
-                           !path.startsWith("/v") &&
-                           !path.startsWith("/api-") &&
-                           !path.startsWith("/actuator") &&
-                           !path.startsWith("/swagger") &&
-                           !path.startsWith("/webjars") &&
-                           !path.startsWith("/error");
+                        !path.startsWith("/v") &&
+                        !path.startsWith("/api-") &&
+                        !path.startsWith("/actuator") &&
+                        !path.startsWith("/swagger") &&
+                        !path.startsWith("/webjars") &&
+                        !path.startsWith("/error");
                 }).permitAll();
                 
                 // 3. Proteger tout le reste d'Actuator pour l'ADMIN uniquement
