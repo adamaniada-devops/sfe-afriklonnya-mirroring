@@ -16,8 +16,8 @@ public class LicenseDTO {
     @NoArgsConstructor
     @AllArgsConstructor
     public static class LicenseCreateDTO {
-        @NotNull
-        private UUID taxpayerId;
+        @NotBlank(message = "L'IFU du contribuable est obligatoire")
+        private String taxpayerIfu;
 
         @NotNull
         @FutureOrPresent
@@ -31,11 +31,10 @@ public class LicenseDTO {
     @Setter
     @NoArgsConstructor
     @AllArgsConstructor
-    public static class LicenseResponseDTO  extends AbstractAuditingDTO {
+    public static class LicenseResponseDTO extends AbstractAuditingDTO {
         private String licenseKey;
-        private UUID taxpayerId;
-        private String taxpayerName;   // raison sociale du contribuable
-        private String taxpayerIfu;    // IFU du contribuable
+        private String taxpayerIfu;
+        private String taxpayerName;
         private LocalDate expiryDate;
         private int maxUsers;
         private boolean revoked;
@@ -52,5 +51,14 @@ public class LicenseDTO {
         private Integer version;
         @NotNull
         private Boolean revoked;
+    }
+
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class LicenseActivationDTO {
+        @NotBlank(message = "La clé de licence est obligatoire")
+        private String licenseKey;
     }
 }

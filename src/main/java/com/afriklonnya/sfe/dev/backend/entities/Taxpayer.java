@@ -58,10 +58,6 @@ public class Taxpayer extends IdentifiableEntity {
     @OneToMany(mappedBy = "taxpayer", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     private List<BankAccount> bankAccounts = new ArrayList<>();
 
-    @OneToMany(mappedBy = "taxpayer", cascade = CascadeType.ALL, fetch = FetchType.LAZY)
-    @Builder.Default
-    private List<LicenseEntity> licenses = new ArrayList<>();
-
     @PrePersist
     @PreUpdate
     public void sanitizeInput() {
@@ -73,7 +69,7 @@ public class Taxpayer extends IdentifiableEntity {
         this.email = sanitize(this.email, 100);
         this.taxOffice = sanitize(this.taxOffice, 150);
         this.taxRegime = sanitize(this.taxRegime, 100);
-        this.logoUrl = sanitize(this.logoUrl, 500);   // ← nettoyage du logoUrl
+        this.logoUrl = sanitize(this.logoUrl, 500);
     }
 
     private String sanitize(String input, int maxLength) {

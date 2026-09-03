@@ -33,13 +33,11 @@ public class LicenseV1Controller {
     @Operation(summary = "Créer une licence signée")
     @PreAuthorize("hasAuthority('SFE_LICENSE_CREATE')")
     public ResponseEntity<LicenseResponseDTO> createLicense(@Valid @RequestBody LicenseCreateDTO createDTO) {
-        try {
-            LicenseResponseDTO response = licenseService.createLicense(createDTO);
-            return new ResponseEntity<>(response, HttpStatus.CREATED);
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(null);
-        }
+        LicenseResponseDTO response = licenseService.createLicense(createDTO);
+        return new ResponseEntity<>(response, HttpStatus.CREATED);
     }
+
+    // ... (toutes les autres méthodes restent inchangées)
 
     @GetMapping
     @Operation(summary = "Lister les licences (paginé)")
@@ -69,7 +67,7 @@ public class LicenseV1Controller {
     @PutMapping("/{id}/revoke")
     @Operation(summary = "Révoquer une licence")
     @PreAuthorize("hasAuthority('SFE_LICENSE_REVOKE')")
-    public ResponseEntity<LicenseResponseDTO> revokeLicense(@PathVariable UUID id) {
+    public ResponseEntity<Void> revokeLicense(@PathVariable UUID id) {
         licenseService.revokeLicense(id);
         return ResponseEntity.noContent().build();
     }

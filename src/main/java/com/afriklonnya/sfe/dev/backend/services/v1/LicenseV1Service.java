@@ -22,36 +22,32 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.FileCopyUtils;
 
-import java.io.FileNotFoundException;
-import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.Reader;
+import java.io.*;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.security.spec.InvalidKeySpecException;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
 import java.time.LocalDate;
-import java.util.Base64;
-import java.util.List;
-import java.util.Objects;
-import java.util.UUID;
+import java.util.*;
 
 @Service
 @Slf4j
 public class LicenseV1Service {
 
     private static final String LICENSE_NOT_FOUND = "Licence introuvable avec l'ID : ";
-    private static final String LICENSE_KEY_NOT_FOUND = "Licence introuvable avec la clé : ";
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper()
-            .findAndRegisterModules()
-            .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+    private static final String TAXPAYER_NOT_FOUND_BY_IFU = "Contribuable introuvable avec l'IFU : ";
+    private static final String PRODUCT_ID = "SFE-AFRIKLONNYA";
+    private static final String BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    private static final LocalDate EPOCH = LocalDate.of(2020, 1, 1);
+    private static final int GROUP_SIZE = 6;
 
     private final LicenseRepository licenseRepository;
     private final TaxpayerRepository taxpayerRepository;
     private final ModelMapper modelMapper;
     private final PublicKey publicKey;
     private final PrivateKey privateKey;
-    private final boolean privateKeyLoaded;
 
     public LicenseV1Service(
             LicenseRepository licenseRepository,
@@ -65,7 +61,6 @@ public class LicenseV1Service {
         this.licenseRepository = licenseRepository;
         this.taxpayerRepository = taxpayerRepository;
         this.modelMapper = modelMapper;
-        this.privateKeyLoaded = loadPrivateKey;
 
         if (!publicKeyResource.exists()) {
             throw new FileNotFoundException("Clé publique introuvable : " + publicKeyResource.getDescription());
@@ -89,38 +84,137 @@ public class LicenseV1Service {
     // ==================================================================
 
     @Transactional
-    public LicenseResponseDTO createLicense(LicenseCreateDTO createDTO) throws Exception {
+    public LicenseResponseDTO createLicense(LicenseCreateDTO createDTO) {
         if (privateKey == null) {
             throw new IllegalStateException("La clé privée n'est pas chargée. Impossible de générer une licence.");
         }
 
-        // Récupérer le contribuable
-        Taxpayer taxpayer = taxpayerRepository.findById(createDTO.getTaxpayerId())
-                .orElseThrow(() -> new EntityNotFoundException("Contribuable introuvable avec l'ID : " + createDTO.getTaxpayerId()));
+        Taxpayer taxpayer = taxpayerRepository.findByIfu(createDTO.getTaxpayerIfu())
+                .orElseThrow(() -> new EntityNotFoundException(TAXPAYER_NOT_FOUND_BY_IFU + createDTO.getTaxpayerIfu()));
 
-        // Générer une clé aléatoire de 36 caractères (sans tirets)
-        String rawKey = generateRandomLicenseKey();
+        byte[] ifuBytes = taxpayer.getIfu().getBytes(StandardCharsets.UTF_8);
+        if (ifuBytes.length > 255) {
+            throw new IllegalArgumentException("L'IFU est trop long (max 255 octets)");
+        }
 
-        // Construire l'objet à signer avec les infos du contribuable
-        License licenseData = new License();
-        licenseData.setLicenseKey(rawKey);
-        licenseData.setTaxpayerIfu(taxpayer.getIfu());
-        licenseData.setTaxpayerName(taxpayer.getTradeName());
-        licenseData.setExpiryDate(createDTO.getExpiryDate());
-        licenseData.setMaxUsers(createDTO.getMaxUsers());
-        licenseData.setProductId("SFE-AFRIKLONNYA");
+        int daysSinceEpoch = (int) (createDTO.getExpiryDate().toEpochDay() - EPOCH.toEpochDay());
+        if (daysSinceEpoch < 0 || daysSinceEpoch > 0xFFFF) {
+            throw new IllegalArgumentException("Date d'expiration hors plage (2020-01-01 à 2199-12-31)");
+        }
+        int maxUsers = createDTO.getMaxUsers();
+        if (maxUsers < 1 || maxUsers > 255) {
+            throw new IllegalArgumentException("maxUsers doit être entre 1 et 255");
+        }
 
-        // Signer les données
-        String signature = signLicenseData(licenseData);
+        // Payload : [ifuLength(1)] [ifuBytes] [days(2)] [maxUsers(1)]
+        ByteBuffer payloadBuffer = ByteBuffer.allocate(1 + ifuBytes.length + 2 + 1);
+        payloadBuffer.put((byte) ifuBytes.length);
+        payloadBuffer.put(ifuBytes);
+        payloadBuffer.putShort((short) daysSinceEpoch);
+        payloadBuffer.put((byte) maxUsers);
+        byte[] payloadBytes = payloadBuffer.array();
 
-        // Persister
+        try {
+            Signature sig = Signature.getInstance("SHA256withECDSA");
+            sig.initSign(privateKey);
+            sig.update(payloadBytes);
+            byte[] signatureBytes = sig.sign();
+
+            // Token : [payloadLength(1)] + payload + signature
+            byte[] tokenBytes = new byte[1 + payloadBytes.length + signatureBytes.length];
+            tokenBytes[0] = (byte) payloadBytes.length;
+            System.arraycopy(payloadBytes, 0, tokenBytes, 1, payloadBytes.length);
+            System.arraycopy(signatureBytes, 0, tokenBytes, 1 + payloadBytes.length, signatureBytes.length);
+
+            String tokenBase32 = encodeBase32(tokenBytes);
+            String formattedKey = formatKey(tokenBase32);
+
+            LicenseEntity entity = LicenseEntity.builder()
+                    .licenseKey(formattedKey)
+                    .signature(encodeBase32(signatureBytes))
+                    .expiryDate(createDTO.getExpiryDate())
+                    .maxUsers(maxUsers)
+                    .revoked(false)
+                    .taxpayerIfu(taxpayer.getIfu())
+                    .taxpayerName(taxpayer.getTradeName())
+                    .build();
+
+            entity = licenseRepository.save(entity);
+            return mapToResponse(entity);
+        } catch (NoSuchAlgorithmException | InvalidKeyException | SignatureException e) {
+            throw new IllegalStateException("Erreur lors de la génération de la signature", e);
+        }
+    }
+
+    @Transactional
+    public LicenseResponseDTO activateLicense(LicenseActivationDTO activationDTO) {
+        String formattedKey = activationDTO.getLicenseKey();
+        String rawBase32 = formattedKey.replace("-", "");
+        if (rawBase32.isEmpty()) {
+            throw new IllegalArgumentException("Clé vide");
+        }
+
+        byte[] tokenBytes = decodeBase32(rawBase32);
+        if (tokenBytes.length < 2) {
+            throw new IllegalArgumentException("Token invalide");
+        }
+
+        int payloadLength = tokenBytes[0] & 0xFF;
+        if (payloadLength > tokenBytes.length - 1) {
+            throw new IllegalArgumentException("Token invalide");
+        }
+
+        byte[] payloadBytes = Arrays.copyOfRange(tokenBytes, 1, 1 + payloadLength);
+        byte[] signatureBytes = Arrays.copyOfRange(tokenBytes, 1 + payloadLength, tokenBytes.length);
+
+        try {
+            Signature sig = Signature.getInstance("SHA256withECDSA");
+            sig.initVerify(publicKey);
+            sig.update(payloadBytes);
+            if (!sig.verify(signatureBytes)) {
+                throw new SecurityException("Signature invalide – licence corrompue");
+            }
+        } catch (NoSuchAlgorithmException | InvalidKeyException | SignatureException e) {
+            throw new IllegalStateException("Erreur interne lors de la vérification de signature", e);
+        }
+
+        ByteBuffer buffer = ByteBuffer.wrap(payloadBytes);
+        if (buffer.remaining() < 4) {
+            throw new IllegalArgumentException("Payload invalide");
+        }
+        int ifuLength = buffer.get() & 0xFF;
+        if (ifuLength > buffer.remaining()) {
+            throw new IllegalArgumentException("Payload invalide");
+        }
+        byte[] ifuBytes = new byte[ifuLength];
+        buffer.get(ifuBytes);
+        String ifu = new String(ifuBytes, StandardCharsets.UTF_8);
+        if (buffer.remaining() < 3) {
+            throw new IllegalArgumentException("Payload invalide");
+        }
+        short daysShort = buffer.getShort();
+        int days = daysShort & 0xFFFF;
+        LocalDate expiryDate = EPOCH.plusDays(days);
+        int maxUsers = buffer.get() & 0xFF;
+
+        if (expiryDate.isBefore(LocalDate.now())) {
+            throw new IllegalStateException("La licence a expiré");
+        }
+        if (licenseRepository.existsByLicenseKey(formattedKey)) {
+            throw new IllegalStateException("Cette licence est déjà activée");
+        }
+
+        Taxpayer taxpayer = taxpayerRepository.findByIfu(ifu)
+                .orElseThrow(() -> new EntityNotFoundException(TAXPAYER_NOT_FOUND_BY_IFU + ifu));
+
         LicenseEntity entity = LicenseEntity.builder()
-                .licenseKey(rawKey)
-                .signature(signature)
-                .expiryDate(createDTO.getExpiryDate())
-                .maxUsers(createDTO.getMaxUsers())
+                .licenseKey(formattedKey)
+                .signature(encodeBase32(signatureBytes))
+                .expiryDate(expiryDate)
+                .maxUsers(maxUsers)
                 .revoked(false)
-                .taxpayer(taxpayer)
+                .taxpayerIfu(ifu)
+                .taxpayerName(taxpayer.getTradeName())
                 .build();
 
         entity = licenseRepository.save(entity);
@@ -184,100 +278,64 @@ public class LicenseV1Service {
     }
 
     // ==================================================================
-    // MÉTHODES DE LICENCE (génération, signature, vérification)
+    // VÉRIFICATION
     // ==================================================================
 
-    private String generateRandomLicenseKey() {
-        String chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-        StringBuilder sb = new StringBuilder(36);
-        SecureRandom random = new SecureRandom();
-        for (int i = 0; i < 36; i++) {
-            sb.append(chars.charAt(random.nextInt(chars.length())));
+    public LicensePayload verifyLicense(String licenseKey) {
+        String rawBase32 = licenseKey.replace("-", "");
+        byte[] tokenBytes = decodeBase32(rawBase32);
+        if (tokenBytes.length < 2) {
+            throw new IllegalArgumentException("Token invalide");
         }
-        return sb.toString();
+        int payloadLength = tokenBytes[0] & 0xFF;
+        if (payloadLength > tokenBytes.length - 1) {
+            throw new IllegalArgumentException("Token invalide");
+        }
+        byte[] payloadBytes = Arrays.copyOfRange(tokenBytes, 1, 1 + payloadLength);
+        byte[] signatureBytes = Arrays.copyOfRange(tokenBytes, 1 + payloadLength, tokenBytes.length);
+
+        try {
+            Signature sig = Signature.getInstance("SHA256withECDSA");
+            sig.initVerify(publicKey);
+            sig.update(payloadBytes);
+            if (!sig.verify(signatureBytes)) {
+                throw new SecurityException("Signature invalide – licence corrompue");
+            }
+        } catch (NoSuchAlgorithmException | InvalidKeyException | SignatureException e) {
+            throw new IllegalStateException("Erreur interne lors de la vérification de signature", e);
+        }
+
+        ByteBuffer buffer = ByteBuffer.wrap(payloadBytes);
+        if (buffer.remaining() < 4) {
+            throw new IllegalArgumentException("Payload invalide");
+        }
+        int ifuLength = buffer.get() & 0xFF;
+        if (ifuLength > buffer.remaining()) {
+            throw new IllegalArgumentException("Payload invalide");
+        }
+        byte[] ifuBytes = new byte[ifuLength];
+        buffer.get(ifuBytes);
+        String ifu = new String(ifuBytes, StandardCharsets.UTF_8);
+        if (buffer.remaining() < 3) {
+            throw new IllegalArgumentException("Payload invalide");
+        }
+        int days = buffer.getShort() & 0xFFFF;
+        LocalDate expiryDate = EPOCH.plusDays(days);
+        int maxUsers = buffer.get() & 0xFF;
+
+        return new LicensePayload(
+                null,
+                ifu,
+                null,
+                PRODUCT_ID,
+                expiryDate,
+                maxUsers
+        );
     }
 
-    public String formatLicenseKey(String rawKey) {
-        if (rawKey == null || rawKey.length() != 36) {
-            throw new IllegalArgumentException("La clé doit comporter exactement 36 caractères");
-        }
-        return rawKey.replaceAll("(.{6})(?!$)", "$1-");
-    }
-
-    private String signLicenseData(License licenseData) throws Exception {
-        if (privateKey == null) {
-            throw new IllegalStateException("Clé privée non disponible pour signer.");
-        }
-        byte[] json = OBJECT_MAPPER.writeValueAsBytes(licenseData);
-
-        Signature sig = Signature.getInstance("SHA256withRSA");
-        sig.initSign(privateKey);
-        sig.update(json);
-        byte[] signatureBytes = sig.sign();
-
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(signatureBytes);
-    }
-
-    public License verifyLicense(String formattedKey) throws Exception {
-        String rawKey = formattedKey.replace("-", "");
-        if (rawKey.length() != 36) {
-            throw new IllegalArgumentException("La clé doit comporter 36 caractères alphanumériques");
-        }
-
-        LicenseEntity entity = licenseRepository.findByLicenseKey(rawKey)
-                .orElseThrow(() -> new EntityNotFoundException(LICENSE_KEY_NOT_FOUND + formattedKey));
-
-        // Récupérer le contribuable associé
-        Taxpayer taxpayer = entity.getTaxpayer();
-        if (taxpayer == null) {
-            throw new IllegalStateException("Licence sans contribuable associé");
-        }
-
-        License licenseData = new License();
-        licenseData.setLicenseKey(entity.getLicenseKey());
-        licenseData.setTaxpayerIfu(taxpayer.getIfu());
-        licenseData.setTaxpayerName(taxpayer.getTradeName());
-        licenseData.setExpiryDate(entity.getExpiryDate());
-        licenseData.setMaxUsers(entity.getMaxUsers());
-        licenseData.setProductId("SFE-AFRIKLONNYA");
-
-        byte[] json = OBJECT_MAPPER.writeValueAsBytes(licenseData);
-        byte[] signatureBytes = Base64.getUrlDecoder().decode(entity.getSignature());
-
-        Signature sig = Signature.getInstance("SHA256withRSA");
-        sig.initVerify(publicKey);
-        sig.update(json);
-        if (!sig.verify(signatureBytes)) {
-            throw new SecurityException("Signature invalide – licence corrompue");
-        }
-
-        return licenseData;
-    }
-
-    public License verifyLicense(String licenseKey, PublicKey publicKey) throws Exception {
-        String rawKey = licenseKey.replace("-", "");
-        LicenseEntity entity = licenseRepository.findByLicenseKey(rawKey)
-                .orElseThrow(() -> new EntityNotFoundException(LICENSE_KEY_NOT_FOUND + licenseKey));
-
-        Taxpayer taxpayer = entity.getTaxpayer();
-        License licenseData = new License();
-        licenseData.setLicenseKey(entity.getLicenseKey());
-        licenseData.setTaxpayerIfu(taxpayer.getIfu());
-        licenseData.setTaxpayerName(taxpayer.getTradeName());
-        licenseData.setExpiryDate(entity.getExpiryDate());
-        licenseData.setMaxUsers(entity.getMaxUsers());
-        licenseData.setProductId("SFE-AFRIKLONNYA");
-
-        byte[] json = OBJECT_MAPPER.writeValueAsBytes(licenseData);
-        byte[] signatureBytes = Base64.getUrlDecoder().decode(entity.getSignature());
-
-        Signature sig = Signature.getInstance("SHA256withRSA");
-        sig.initVerify(publicKey);
-        sig.update(json);
-        if (!sig.verify(signatureBytes)) {
-            throw new SecurityException("Signature invalide");
-        }
-        return licenseData;
+    // Surcharge conservée pour compatibilité
+    public LicensePayload verifyLicense(String licenseKey, PublicKey publicKey) {
+        return verifyLicense(licenseKey);
     }
 
     // ==================================================================
@@ -297,7 +355,7 @@ public class LicenseV1Service {
                 .replaceAll("\\s", "");
         byte[] decoded = Base64.getDecoder().decode(content);
         PKCS8EncodedKeySpec keySpec = new PKCS8EncodedKeySpec(decoded);
-        KeyFactory keyFactory = KeyFactory.getInstance("RSA");
+        KeyFactory keyFactory = KeyFactory.getInstance("EC");
         return keyFactory.generatePrivate(keySpec);
     }
 
@@ -308,7 +366,7 @@ public class LicenseV1Service {
                 .replaceAll("\\s", "");
         byte[] decoded = Base64.getDecoder().decode(content);
         X509EncodedKeySpec keySpec = new X509EncodedKeySpec(decoded);
-        KeyFactory keyFactory = KeyFactory.getInstance("RSA");
+        KeyFactory keyFactory = KeyFactory.getInstance("EC");
         return keyFactory.generatePublic(keySpec);
     }
 
@@ -318,30 +376,78 @@ public class LicenseV1Service {
 
     private LicenseResponseDTO mapToResponse(LicenseEntity entity) {
         LicenseResponseDTO dto = modelMapper.map(entity, LicenseResponseDTO.class);
-        dto.setLicenseKey(formatLicenseKey(entity.getLicenseKey()));
-
-        Taxpayer taxpayer = entity.getTaxpayer();
-        if (taxpayer != null) {
-            dto.setTaxpayerId(taxpayer.getId());
-            dto.setTaxpayerName(taxpayer.getTradeName());
-            dto.setTaxpayerIfu(taxpayer.getIfu());
-        }
+        dto.setLicenseKey(entity.getLicenseKey());
         return dto;
     }
 
     // ==================================================================
-    // CLASSE LICENCE INTERNE
+    // CLASSE PAYLOAD
     // ==================================================================
 
     @Data
     @NoArgsConstructor
     @AllArgsConstructor
-    public static class License {
-        private String licenseKey;
-        private String taxpayerIfu;
-        private String taxpayerName;
-        private String productId;
-        private LocalDate expiryDate;
-        private int maxUsers;
+    public static class LicensePayload {
+        private String k;
+        private String ifu;
+        private String name;
+        private String p;
+        private LocalDate exp;
+        private int max;
+    }
+
+    // ==================================================================
+    // UTILITAIRES BASE32 ET FORMATAGE
+    // ==================================================================
+
+    private String encodeBase32(byte[] data) {
+        int buffer = 0;
+        int bitsLeft = 0;
+        StringBuilder sb = new StringBuilder();
+        for (byte b : data) {
+            buffer = (buffer << 8) | (b & 0xFF);
+            bitsLeft += 8;
+            while (bitsLeft >= 5) {
+                int index = (buffer >> (bitsLeft - 5)) & 0x1F;
+                sb.append(BASE32_ALPHABET.charAt(index));
+                bitsLeft -= 5;
+            }
+        }
+        if (bitsLeft > 0) {
+            int index = (buffer << (5 - bitsLeft)) & 0x1F;
+            sb.append(BASE32_ALPHABET.charAt(index));
+        }
+        return sb.toString();
+    }
+
+    private byte[] decodeBase32(String input) {
+        String normalized = input.toUpperCase(Locale.ROOT).replace("=", "");
+        int buffer = 0;
+        int bitsLeft = 0;
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        for (char c : normalized.toCharArray()) {
+            int value = BASE32_ALPHABET.indexOf(c);
+            if (value < 0) {
+                throw new IllegalArgumentException("Caractère invalide en Base32 : " + c);
+            }
+            buffer = (buffer << 5) | value;
+            bitsLeft += 5;
+            if (bitsLeft >= 8) {
+                baos.write((buffer >> (bitsLeft - 8)) & 0xFF);
+                bitsLeft -= 8;
+            }
+        }
+        return baos.toByteArray();
+    }
+
+    private String formatKey(String rawBase32) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < rawBase32.length(); i++) {
+            if (i > 0 && i % GROUP_SIZE == 0) {
+                sb.append('-');
+            }
+            sb.append(rawBase32.charAt(i));
+        }
+        return sb.toString();
     }
 }

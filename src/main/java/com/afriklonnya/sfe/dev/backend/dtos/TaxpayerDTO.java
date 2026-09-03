@@ -1,5 +1,6 @@
 package com.afriklonnya.sfe.dev.backend.dtos;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -16,6 +17,8 @@ import java.util.UUID;
 import com.afriklonnya.sfe.dev.backend.dtos.bankaccount.BankAccountCreateDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.bankaccount.BankAccountResponseDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.bankaccount.BankAccountUpdateDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.profile.ProfileCreateDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.user.UserCreateDTO;
 
 @NoArgsConstructor(access = lombok.AccessLevel.PRIVATE)
 public class TaxpayerDTO {

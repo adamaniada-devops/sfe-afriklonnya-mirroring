@@ -5,7 +5,6 @@ import com.afriklonnya.sfe.dev.backend.dtos.bankaccount.BankAccountResponseDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.bankaccount.BankAccountUpdateDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.TaxpayerDTO.*;
 import com.afriklonnya.sfe.dev.backend.entities.BankAccount;
-import com.afriklonnya.sfe.dev.backend.entities.LicenseEntity;
 import com.afriklonnya.sfe.dev.backend.entities.Taxpayer;
 import com.afriklonnya.sfe.dev.backend.repositories.BankAccountRepository;
 import com.afriklonnya.sfe.dev.backend.repositories.TaxpayerRepository;
@@ -252,15 +251,6 @@ public class TaxpayerV1Service {
                     .map(acc -> modelMapper.map(acc, BankAccountResponseDTO.class))
                     .toList();
             response.setBankAccounts(accountDTOs);
-        }
-
-        // Mapping des clés de licence
-        if (taxpayer.getLicenses() != null) {
-            List<String> licenseKeys = taxpayer.getLicenses().stream()
-                    .map(LicenseEntity::getLicenseKey)
-                    .map(this::formatLicenseKey)
-                    .collect(Collectors.toList());
-            response.setLicenseKeys(licenseKeys);
         }
 
         return response;

@@ -1,7 +1,10 @@
 package com.afriklonnya.sfe.dev.backend.controllers.v1;
 
-import com.afriklonnya.sfe.dev.backend.dtos.auth.*;
+import com.afriklonnya.sfe.dev.backend.dtos.AuthDTO.*;
+import com.afriklonnya.sfe.dev.backend.dtos.LicenseDTO.LicenseActivationDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.LicenseDTO.LicenseResponseDTO;
 import com.afriklonnya.sfe.dev.backend.services.v1.AuthV1Service;
+import com.afriklonnya.sfe.dev.backend.services.v1.LicenseV1Service;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -18,6 +21,7 @@ import org.springframework.web.bind.annotation.*;
 public class AuthV1Controller {
 
     private final AuthV1Service authService;
+    private final LicenseV1Service licenseV1Service;
 
     @PostMapping("/login")
     @Operation(summary = "Connexion utilisateur")
@@ -25,15 +29,6 @@ public class AuthV1Controller {
         log.debug("Tentative de login avec identifiant: {}", request.getIdentifier());
         AuthResponse response = authService.login(request);
         return ResponseEntity.ok(response);
-    }
-
-    @PostMapping("/register")
-    @Operation(summary = "Inscription nouvel utilisateur")
-    public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request) {
-        log.debug("Inscription demandée pour username: {}, email: {}, phone: {}",
-                request.getUsername(), request.getEmail(), request.getPhone());
-        AuthResponse response = authService.register(request);
-        return ResponseEntity.status(201).body(response);
     }
 
     @PostMapping("/logout")
@@ -47,6 +42,13 @@ public class AuthV1Controller {
     @Operation(summary = "Rafraîchir le token JWT")
     public ResponseEntity<AuthResponse> refreshToken(@Valid @RequestBody RefreshTokenRequest request) {
         AuthResponse response = authService.refreshToken(request);
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/activate-license")
+    @Operation(summary = "Activer une licence à partir de la clé seule")
+    public ResponseEntity<LicenseResponseDTO> activateLicense(@Valid @RequestBody LicenseActivationDTO request) {
+        LicenseResponseDTO response = licenseV1Service.activateLicense(request);
         return ResponseEntity.ok(response);
     }
 }

@@ -1,7 +1,9 @@
 package com.afriklonnya.sfe.dev.backend.configs.securities;
 
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.HttpMethod;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -56,9 +58,24 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> {
                 // 1. Enregistrer toutes les routes publiques (incluant /actuator/health)
                 configurePublicPaths(auth);
-                // 2. Proteger tout le reste d'Actuator (/actuator/metrics, /actuator/env...) pour l'ADMIN uniquement
+                
+                // 2. Autoriser toutes les requêtes GET vers des routes non-API (frontend)
+                //    Utilisation d'un matcher personnalisé pour restreindre à GET et exclure les préfixes API.
+                auth.requestMatchers(request -> {
+                    String path = request.getRequestURI();
+                    return "GET".equals(request.getMethod()) &&
+                           !path.startsWith("/v") &&
+                           !path.startsWith("/api-") &&
+                           !path.startsWith("/actuator") &&
+                           !path.startsWith("/swagger") &&
+                           !path.startsWith("/webjars") &&
+                           !path.startsWith("/error");
+                }).permitAll();
+                
+                // 3. Proteger tout le reste d'Actuator pour l'ADMIN uniquement
                 auth.requestMatchers("/actuator/**").hasRole("ADMIN");
-                // 3. Toutes les autres requetes nécessitent une authentification
+                
+                // 4. Toutes les autres requetes nécessitent une authentification
                 auth.anyRequest().authenticated();
             });
 

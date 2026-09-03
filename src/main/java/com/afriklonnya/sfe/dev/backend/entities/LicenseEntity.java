@@ -10,8 +10,8 @@ import java.time.LocalDate;
 
 @Entity
 @Table(name = "sfe_licenses", indexes = {
-    @Index(columnList = "licenseKey"),
-    @Index(columnList = "taxpayer_id")
+    @Index(columnList = "license_key"),
+    @Index(columnList = "taxpayer_ifu")
 })
 @SQLDelete(sql = "UPDATE sfe_licenses SET is_deleted = true WHERE id = ?")
 @Where(clause = "is_deleted = false")
@@ -22,24 +22,29 @@ import java.time.LocalDate;
 @SuperBuilder
 public class LicenseEntity extends IdentifiableEntity {
 
-    @Column(nullable = false, unique = true, length = 36)
+    // @Column(name = "license_key", nullable = false, unique = true, length = 2000)
+    // private String licenseKey;
+
+    @Column(name = "license_key", nullable = false, unique = true, columnDefinition = "TEXT")
     private String licenseKey;
 
-    @Column(nullable = false, length = 500)
+    @Column(name = "signature", nullable = false, length = 500)
     private String signature;
 
-    @Column(nullable = false)
+    @Column(name = "expiry_date", nullable = false)
     private LocalDate expiryDate;
 
     @Builder.Default
-    @Column(nullable = false)
+    @Column(name = "max_users", nullable = false)
     private int maxUsers = 1;
 
     @Builder.Default
-    @Column(nullable = false)
+    @Column(name = "revoked", nullable = false)
     private boolean revoked = false;
 
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "taxpayer_id", referencedColumnName = "id", nullable = false)
-    private Taxpayer taxpayer;
+    @Column(name = "taxpayer_ifu", nullable = false, length = 50)
+    private String taxpayerIfu;
+
+    @Column(name = "taxpayer_name", nullable = false, length = 150)
+    private String taxpayerName;
 }

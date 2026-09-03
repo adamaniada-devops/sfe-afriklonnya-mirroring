@@ -132,7 +132,7 @@ public class GlobalExceptionHandler {
                 return detail.substring(startVal + 3, endVal);
         }
 
-        // --- Nouveau gestionnaire pour NumberFormatException (conversion de paramètres) ---
+        // --- Nouveau gestionnaire pour NumberFormatException ---
         @ExceptionHandler(NumberFormatException.class)
         public ResponseEntity<ErrorResponse> handleNumberFormatException(NumberFormatException ex, HttpServletRequest request) {
                 log.warn("Conversion de nombre échouée : {}", ex.getMessage());
@@ -140,7 +140,7 @@ public class GlobalExceptionHandler {
                         "Format de nombre incorrect : " + ex.getMessage(), request);
         }
 
-        // --- Nouveau gestionnaire pour NullPointerException (sécurité pour les flux réactifs) ---
+        // --- Nouveau gestionnaire pour NullPointerException ---
         @ExceptionHandler(NullPointerException.class)
         public ResponseEntity<ErrorResponse> handleNullPointerException(NullPointerException ex, HttpServletRequest request) {
                 log.error("NullPointerException survenue – vérifiez les valeurs null dans le flux réactif : {}", ex.getMessage(), ex);
@@ -148,7 +148,7 @@ public class GlobalExceptionHandler {
                         "Une valeur nulle inattendue a été rencontrée", request);
         }
 
-        // --- Handler pour ResourceAccessException (notamment InterruptedException) ---
+        // --- Handler pour ResourceAccessException ---
         @ExceptionHandler(ResourceAccessException.class)
         public ResponseEntity<ErrorResponse> handleResourceAccessException(ResourceAccessException ex, HttpServletRequest request) {
                 if (ex.getCause() instanceof InterruptedException) {
@@ -233,12 +233,26 @@ public class GlobalExceptionHandler {
                 return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur base de données", "Une erreur est survenue lors de l'accès aux données", request);
         }
 
+        // ==================== HANDLER POUR ILLEGALSTATEEXCEPTION (LICENCE) ====================
         @ExceptionHandler(IllegalStateException.class)
         public ResponseEntity<ErrorResponse> handleIllegalStateException(IllegalStateException ex, HttpServletRequest request) {
-                log.error("État illégal : {}", ex.getMessage(), ex);
-                return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur de configuration", ex.getMessage(), request);
+                String msg = ex.getMessage();
+                if (msg != null && msg.toLowerCase().contains("licence")) {
+                log.warn("Erreur métier licence : {}", msg);
+                return buildError(HttpStatus.CONFLICT, "Conflit de licence", msg, request);
+                }
+                log.error("État illégal : {}", msg, ex);
+                return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur de configuration", msg, request);
         }
 
+        // ==================== HANDLER POUR SECURITYEXCEPTION (SIGNATURE INVALIDE) ====================
+        @ExceptionHandler(SecurityException.class)
+        public ResponseEntity<ErrorResponse> handleSecurityException(SecurityException ex, HttpServletRequest request) {
+                log.warn("Sécurité : {}", ex.getMessage());
+                return buildError(HttpStatus.UNAUTHORIZED, "Licence corrompue", ex.getMessage(), request);
+        }
+
+        // ==================== AUTRES HANDLERS ====================
         @ExceptionHandler(ResponseStatusException.class)
         public ResponseEntity<ErrorResponse> handleResponseStatusException(ResponseStatusException ex, HttpServletRequest request) {
                 log.warn("Response status exception: {} - {}", ex.getStatusCode(), ex.getReason(), ex);
@@ -247,18 +261,16 @@ public class GlobalExceptionHandler {
                 return new ResponseEntity<>(body, ex.getStatusCode());
         }
 
-        // ========== MODIFICATION ICI ==========
-        // Handler pour RuntimeException avec détection du cas spécifique "licence expirée/révoquée"
         @ExceptionHandler(RuntimeException.class)
         public ResponseEntity<ErrorResponse> handleRuntimeException(RuntimeException ex, HttpServletRequest request) {
                 String msg = ex.getMessage();
-                // Si le message contient "licence" et ("expiré" ou "révoquée"), renvoyer 403
                 if (msg != null && msg.toLowerCase().contains("licence") &&
-                (msg.toLowerCase().contains("expiré") || msg.toLowerCase().contains("révoquée"))) {
+                        (msg.toLowerCase().contains("expiré") ||
+                                msg.toLowerCase().contains("révoquée") ||
+                                msg.toLowerCase().contains("aucune licence active"))) {
                 log.warn("Licence invalide : {}", msg);
                 return buildError(HttpStatus.FORBIDDEN, "Licence invalide", msg, request);
                 }
-                // Sinon, comportement par défaut : 500
                 log.error("Erreur inattendue (RuntimeException) : {}", msg, ex);
                 return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur interne du serveur", msg, request);
         }
@@ -327,11 +339,9 @@ public class GlobalExceptionHandler {
                         request);
         }
 
-        // ✅ Nouveau : gestion directe de ClientAbortException (Tomcat)
         @ExceptionHandler(org.apache.catalina.connector.ClientAbortException.class)
         public void handleClientAbort(org.apache.catalina.connector.ClientAbortException ex, HttpServletRequest request) {
                 log.warn("Connexion client interrompue (ClientAbort) : {} {}",
                         request.getMethod(), request.getRequestURI());
-                // Idem, ne rien faire
         }
 }

@@ -12,7 +12,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
-import com.afriklonnya.sfe.dev.backend.dtos.auth.UserInfoResponse;
+import com.afriklonnya.sfe.dev.backend.dtos.AuthDTO.UserInfoResponse;
 import com.afriklonnya.sfe.dev.backend.dtos.user.UserCreateDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.user.UserResponseDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.user.UserUpdateDTO;

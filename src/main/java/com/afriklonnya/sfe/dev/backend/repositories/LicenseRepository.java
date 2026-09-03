@@ -26,17 +26,15 @@ public interface LicenseRepository extends JpaRepository<LicenseEntity, UUID>, J
     @Query("UPDATE LicenseEntity l SET l.revoked = true WHERE l.id IN :ids")
     void revokeAllById(@Param("ids") List<UUID> ids);
 
-    /**
-     * Récupère les licences valides (non révoquées et non expirées) pour un contribuable donné.
-     */
+    // MODIF: remplacement de findValidLicensesByTaxpayerId par findValidLicensesByTaxpayerIfu
     @Query("""
            SELECT l FROM LicenseEntity l
-           WHERE l.taxpayer.id = :taxpayerId
+           WHERE l.taxpayerIfu = :ifu
              AND l.revoked = false
              AND l.expiryDate >= :today
            """)
-    List<LicenseEntity> findValidLicensesByTaxpayerId(
-            @Param("taxpayerId") UUID taxpayerId,
+    List<LicenseEntity> findValidLicensesByTaxpayerIfu(
+            @Param("ifu") String ifu,
             @Param("today") LocalDate today
     );
 }

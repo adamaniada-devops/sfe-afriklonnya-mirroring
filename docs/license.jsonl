@@ -1,0 +1,48 @@
+{
+  "id": "fdc53512-b580-4e2e-bb5d-620047d40a8c",
+  "version": 0,
+  "createdBy": "system",
+  "createdAt": "2026-09-03T15:22:48.807478200Z",
+  "updatedBy": null,
+  "updatedAt": "2026-09-03T15:22:48.807478200Z",
+  "active": true,
+  "licenseKey": "BUETAM-BQGEZD-GNBVIE-FPEBJQ-IYBCCA-GG32QN-TLGSQ2-4GDWIG-U3YYJK-3CWGJQ-CEL2TU-RWQY5B-NZPV65-Q66MBC-CAEMSV-RASJE5-HFXXDP-ZBIIIQ-Y4UNVW-7HEFYO-IYR5FU-ZTF7KL-DKNROY",
+  "taxpayerIfu": "00012345A",
+  "taxpayerName": "Afrik Lonnya SA",
+  "expiryDate": "2027-09-03",
+  "maxUsers": 5,
+  "revoked": false
+}
+
+
+{
+  "id": "7643064b-9c21-4c63-8869-ee029b2a77f6",
+  "version": 0,
+  "createdBy": "system",
+  "createdAt": "2026-09-03T15:23:04.316288200Z",
+  "updatedBy": null,
+  "updatedAt": "2026-09-03T15:23:04.316288200Z",
+  "active": true,
+  "licenseKey": "BUETAM-BQGEZD-GNBVIE-FPEBJQ-IUBCAG-W4EZQO-ZXS3B2-UOK3JD-VVYAAY-CEJ3EB-4MJZKM-7VWZU5-IVDK4K-VZAIQQ-BLJZOU-FYPQHG-GNUHJK-HGPQVV-ILZJDX-S7OPLJ-7MXP3C-6COC66-THKZ",
+  "taxpayerIfu": "00012345A",
+  "taxpayerName": "Afrik Lonnya SA",
+  "expiryDate": "2027-09-03",
+  "maxUsers": 5,
+  "revoked": false
+}
+
+{
+  "id": "1764e9bd-8fbf-4cff-a8d3-2f5ca50c300b",
+  "version": 0,
+  "createdBy": "system",
+  "createdAt": "2026-09-03T15:23:32.916423700Z",
+  "updatedBy": null,
+  "updatedAt": "2026-09-03T15:23:32.916423700Z",
+  "active": true,
+  "licenseKey": "BUETAM-BQGEZD-GNBVIE-FPEBJQ-IQBCAK-HIOJU3-CUIMAO-LQ5FTY-XCWKL7-BAPRK3-RNUPJG-HZJNMA-FPTN5X-TMAIQF-MA7NSN-XHT2YY-VCNZIU-GDYGVM-JGGB7C-VN5JLZ-NTLW6O-G24F2Y-Q5Q",
+  "taxpayerIfu": "00012345A",
+  "taxpayerName": "Afrik Lonnya SA",
+  "expiryDate": "2027-09-03",
+  "maxUsers": 5,
+  "revoked": false
+}

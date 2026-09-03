@@ -10,31 +10,34 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class CustomDataInitializer implements CommandLineRunner {
 
+    private final PermissionInitializer permissionInitializer;
+    private final GlobalProfileUserInitializer globalProfileUserInitializer;
+    private final TaxpayerOnboardingInitializer taxpayerOnboardingInitializer;
+
     private final TaxGroupInitializer taxGroupInitializer;
     private final WithholdingTaxGroupInitializer withholdingTaxGroupInitializer;
-    private final PermissionInitializer permissionInitializer;
-    private final TaxpayerInitializer taxpayerInitializer;
+
     private final PointOfSaleInitializer pointOfSaleInitializer;
     private final CustomerInitializer customerInitializer;
-    private final ProfileInitializer profileInitializer;
-    private final UserInitializer userInitializer;
+
     private final McfConfigInitializer mcfConfigInitializer;
     private final SystemParameterInitializer systemParameterInitializer;
     private final CounterInitializer counterInitializer;
 
     @Override
     public void run(String... args) throws Exception {
-        // Initialisation des référentiels fiscaux
-        taxGroupInitializer.run(args);
-        withholdingTaxGroupInitializer.run(args);
         
         // Initialisation de la sécurité et des données métier
         permissionInitializer.run(args);
-        taxpayerInitializer.run(args);
+        globalProfileUserInitializer.run(args); // profil global + utilisateur global
+        taxpayerOnboardingInitializer.run(args); // Crée le contribuable, le profil SUPER_ADMIN_AFRIK_LONNYA_SA et les utilisateurs associés
+
+        // Initialisation des référentiels fiscaux
+        taxGroupInitializer.run(args);
+        withholdingTaxGroupInitializer.run(args);
+
         pointOfSaleInitializer.run(args);
         customerInitializer.run(args);
-        profileInitializer.run(args);
-        userInitializer.run(args);
         
         // Initialisation de la configuration MCF (dépend du contribuable)
         mcfConfigInitializer.run(args);
