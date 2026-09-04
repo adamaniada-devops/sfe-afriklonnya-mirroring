@@ -200,8 +200,3 @@ health:
       done
       echo "❌ L'application n'a pas démarré après $((MAX_RETRIES * SLEEP_TIME)) secondes."
       exit 1
-
-
-
-
-      
