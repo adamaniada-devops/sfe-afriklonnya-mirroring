@@ -157,7 +157,7 @@ deploy:
   script:
     - echo "🚀 Transfert du JAR..."
     - scp -P ${SSH_PORT:-22} target/${JAR_NAME} ${SSH_USER}@${SSH_HOST}:${SERVER_JAR_PATH}/
-    - echo "🚀 Redémarrage complet du service..."
+    - echo "🚀 Redémarrage complet du service avec reconstruction..."
     - |
       ssh -p ${SSH_PORT:-22} ${SSH_USER}@${SSH_HOST} "
         set -e
@@ -169,7 +169,7 @@ deploy:
         fi
         echo \"Utilisation de : \$COMPOSE\"
         \$COMPOSE down -v
-        \$COMPOSE up -d
+        \$COMPOSE up -d --build
         docker image prune -f
       "
   environment:
