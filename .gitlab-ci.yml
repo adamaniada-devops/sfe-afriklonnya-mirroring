@@ -30,7 +30,7 @@ build:
   stage: build
   image: ${MAVEN_IMAGE}
   tags:
-    - docker
+    - deploy
   script:
     - mvn clean package -DskipTests -B
   artifacts:
@@ -48,7 +48,7 @@ linux-deb:
   stage: package
   image: ${MAVEN_IMAGE}
   tags:
-    - docker
+    - deploy
   dependencies:
     - build
   before_script:
@@ -72,7 +72,7 @@ linux-rpm:
   stage: package
   image: ${MAVEN_IMAGE}
   tags:
-    - docker
+    - deploy
   dependencies:
     - build
   before_script:
@@ -97,7 +97,7 @@ download-external-packages:
   stage: download
   image: curlimages/curl:latest
   tags:
-    - docker
+    - deploy
   script:
     - mkdir -p external-artifacts
     - |
