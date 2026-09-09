@@ -5,6 +5,7 @@ import org.springframework.context.ApplicationContextInitializer;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.MutablePropertySources;
+import org.springframework.lang.NonNull; // Import added
 
 import java.util.HashMap;
 import java.util.Map;
@@ -12,7 +13,7 @@ import java.util.Map;
 public class DotenvTestInitializer implements ApplicationContextInitializer<ConfigurableApplicationContext> {
 
     @Override
-    public void initialize(ConfigurableApplicationContext applicationContext) {
+    public void initialize(@NonNull ConfigurableApplicationContext applicationContext) {
         // Charge le fichier .env.test (à la racine du projet)
         Dotenv dotenv = Dotenv.configure()
                 .ignoreIfMissing()
@@ -20,7 +21,6 @@ public class DotenvTestInitializer implements ApplicationContextInitializer<Conf
                 .load();
 
         Map<String, Object> envMap = new HashMap<>();
-        // Itération correcte sur Set<DotenvEntry>
         dotenv.entries().forEach(entry -> envMap.put(entry.getKey(), entry.getValue()));
 
         MutablePropertySources propertySources = applicationContext.getEnvironment().getPropertySources();
