@@ -11,7 +11,7 @@ variables:
   JAR_NAME: afriklonnya-sfe-backend-1.0.0.jar
   SERVER_JAR_PATH: /net-deploy/afrik-lonnya-sfe/backend/
   PACKAGE_NAME: sfe-backend
-  GITLAB_API_URL: "http://custom-gitlab/api/v4"   # ou ${CI_API_V4_URL}
+  GITLAB_API_URL: "https://git.afriklonnya.com/api/v4"   # ou ${CI_API_V4_URL}
 
 # Règles pour les jobs qui s'exécutent uniquement lors d'un push
 .rules_push:
