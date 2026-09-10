@@ -9,9 +9,10 @@ variables:
   MAVEN_IMAGE: maven:3.9.6-eclipse-temurin-21
   APP_URL: https://sfe.afriklonnya.com
   JAR_NAME: afriklonnya-sfe-backend-1.0.0.jar
+  # ⚠️ PAS de slash final ici
   SERVER_JAR_PATH: /var/www/sfe
   PACKAGE_NAME: sfe-backend
-  GITLAB_API_URL: "https://git.afriklonnya.com/api/v4"  # ou ${CI_API_V4_URL}
+  GITLAB_API_URL: "https://git.afriklonnya.com/api/v4"
 
 # Règles pour les jobs qui s'exécutent uniquement lors d'un push
 .rules_push:
@@ -52,20 +53,18 @@ linux-deb:
   dependencies:
     - build
   before_script:
-    - apt-get update -qq && apt-get install -y -qq fakeroot
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends fakeroot
   script:
     - mkdir -p dist
     - $JAVA_HOME/bin/jpackage --type deb --name ${PACKAGE_NAME} --input target --main-jar ${JAR_NAME} --dest dist --linux-shortcut
     - mv dist/*.deb dist/sfe-backend.deb
     - |
-      echo "Upload de sfe-backend.deb vers le registre"
+      echo "📤 Upload de sfe-backend.deb vers le registre"
       curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" \
            --upload-file dist/sfe-backend.deb \
            "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-deb/1.0.0/sfe-backend.deb"
-  artifacts:
-    paths:
-      - dist/sfe-backend.deb
-    expire_in: 1 week
+  # ❌ Plus d'artifacts (110 Mo > limite GitLab → erreur 413)
+  #    Le paquet est déjà dans le Package Registry
 
 linux-rpm:
   extends: .rules_push
@@ -76,22 +75,19 @@ linux-rpm:
   dependencies:
     - build
   before_script:
-    - apt-get update -qq && apt-get install -y -qq rpm
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends rpm
   script:
     - mkdir -p dist
     - $JAVA_HOME/bin/jpackage --type rpm --name ${PACKAGE_NAME} --input target --main-jar ${JAR_NAME} --dest dist --linux-shortcut
     - mv dist/*.rpm dist/sfe-backend.rpm
     - |
-      echo "Upload de sfe-backend.rpm vers le registre"
+      echo "📤 Upload de sfe-backend.rpm vers le registre"
       curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" \
            --upload-file dist/sfe-backend.rpm \
            "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-rpm/1.0.0/sfe-backend.rpm"
-  artifacts:
-    paths:
-      - dist/sfe-backend.rpm
-    expire_in: 1 week
+  # ❌ Plus d'artifacts (133 Mo > limite GitLab)
 
-# ============ Étape 3 : Téléchargement des paquets externes (visible sur push et trigger) ============
+# ============ Étape 3 : Téléchargement des paquets externes ============
 download-external-packages:
   extends: .rules_download
   stage: download
@@ -107,7 +103,7 @@ download-external-packages:
         local max_retries=5
         local retry=0
         local url="${GITLAB_API_URL}/projects/$CI_PROJECT_ID/packages/generic/$pkg_name/1.0.0/$file_name"
-        
+
         echo "📥 Téléchargement de $file_name (depuis $pkg_name)..."
         until curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" -o "external-artifacts/$file_name" "$url"; do
           retry=$((retry+1))
@@ -121,7 +117,6 @@ download-external-packages:
         echo "✅ $file_name téléchargé !"
       }
 
-      # Si le pipeline est déclenché par un trigger (GitHub Actions), on télécharge tous les paquets
       if [ "$CI_PIPELINE_SOURCE" = "trigger" ]; then
         echo "🔔 Pipeline trigger détecté : téléchargement de tous les paquets..."
         download_pkg "sfe-afriklonnya-windows" "sfe-backend-windows.msi"
@@ -149,26 +144,41 @@ deploy:
   dependencies:
     - build
   before_script:
-    - apt-get update -qq && apt-get install -y -qq openssh-client
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends openssh-client
     - mkdir -p ~/.ssh && chmod 700 ~/.ssh
     - echo "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/id_rsa
     - chmod 600 ~/.ssh/id_rsa
     - ssh-keyscan -p ${SSH_PORT:-22} $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
   script:
+    # 🔍 Diagnostic : identifie l'utilisateur, son dossier, et les droits
+    - |
+      echo "🔍 Diagnostic SSH :"
+      echo "   SSH_USER        = $SSH_USER"
+      echo "   SSH_HOST        = $SSH_HOST"
+      echo "   SSH_PORT        = ${SSH_PORT:-22}"
+      echo "   SERVER_JAR_PATH = $SERVER_JAR_PATH"
+      ssh -p ${SSH_PORT:-22} ${SSH_USER}@${SSH_HOST} "whoami && id && pwd && ls -ld ${SERVER_JAR_PATH}" || true
+
     - echo "🚀 Transfert du JAR..."
-    - scp -P ${SSH_PORT:-22} target/${JAR_NAME} ${SSH_USER}@${SSH_HOST}:${SERVER_JAR_PATH}/
+    - |
+      # Supprime tout slash final résiduel pour éviter /var/www/sfe//fichier.jar
+      DEST="${SERVER_JAR_PATH%/}"
+      echo "➡️  Destination : ${SSH_USER}@${SSH_HOST}:${DEST}/"
+      scp -P ${SSH_PORT:-22} target/${JAR_NAME} ${SSH_USER}@${SSH_HOST}:${DEST}/
+
     - echo "🚀 Redémarrage complet du service avec reconstruction..."
     - |
+      DEST="${SERVER_JAR_PATH%/}"
       ssh -p ${SSH_PORT:-22} ${SSH_USER}@${SSH_HOST} "
         set -e
-        cd ${SERVER_JAR_PATH}
+        cd ${DEST}
         if command -v docker-compose &> /dev/null; then
           COMPOSE='docker-compose'
         else
           COMPOSE='docker compose'
         fi
         echo \"Utilisation de : \$COMPOSE\"
-        \$COMPOSE down -v
+        \$COMPOSE down
         \$COMPOSE up -d --build
         docker image prune -f
       "
