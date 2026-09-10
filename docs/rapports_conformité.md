@@ -233,3 +233,5 @@ Le code couvre une partie importante des exigences fonctionnelles (entités, CRU
 En l’état, le SFE est **partiellement conforme** mais ne peut pas être présenté à l’homologation sans corriger les points bloquants ci-dessus, en particulier l’ISF, les calculs TVA/PSVB, les mentions légales de facture et les rapports.
 
 ---
+
+
