@@ -13,6 +13,8 @@ variables:
   SERVER_JAR_PATH: /var/www/sfe
   PACKAGE_NAME: sfe-backend
   GITLAB_API_URL: "https://git.afriklonnya.com/api/v4"
+  # Nom du fichier docker-compose sur le serveur
+  COMPOSE_FILE: docker-compose.production.yml
 
 # Règles pour les jobs qui s'exécutent uniquement lors d'un push
 .rules_push:
@@ -157,6 +159,7 @@ deploy:
       echo "   SSH_HOST        = $SSH_HOST"
       echo "   SSH_PORT        = ${SSH_PORT:-22}"
       echo "   SERVER_JAR_PATH = $SERVER_JAR_PATH"
+      echo "   COMPOSE_FILE    = $COMPOSE_FILE"
       ssh -p ${SSH_PORT:-22} ${SSH_USER}@${SSH_HOST} "whoami && id && pwd && ls -ld ${SERVER_JAR_PATH}" || true
 
     - echo "🚀 Transfert du JAR..."
@@ -172,14 +175,28 @@ deploy:
       ssh -p ${SSH_PORT:-22} ${SSH_USER}@${SSH_HOST} "
         set -e
         cd ${DEST}
-        if command -v docker-compose &> /dev/null; then
+
+        # Vérifie que le fichier compose existe bien
+        if [ ! -f '${COMPOSE_FILE}' ]; then
+          echo \"❌ Fichier compose introuvable : ${DEST}/${COMPOSE_FILE}\"
+          ls -la
+          exit 1
+        fi
+
+        # Détection du binaire : plugin V2 (docker compose) ou V1 (docker-compose)
+        if docker compose version &> /dev/null; then
+          COMPOSE='docker compose'
+        elif command -v docker-compose &> /dev/null; then
           COMPOSE='docker-compose'
         else
-          COMPOSE='docker compose'
+          echo \"❌ Ni 'docker compose' ni 'docker-compose' disponibles sur le serveur\"
+          exit 1
         fi
-        echo \"Utilisation de : \$COMPOSE\"
-        \$COMPOSE down
-        \$COMPOSE up -d --build
+
+        echo \"Utilisation de : \$COMPOSE -f ${COMPOSE_FILE}\"
+
+        \$COMPOSE -f ${COMPOSE_FILE} down
+        \$COMPOSE -f ${COMPOSE_FILE} up -d --build
         docker image prune -f
       "
   environment:
@@ -210,10 +227,3 @@ health:
       done
       echo "❌ L'application n'a pas démarré après $((MAX_RETRIES * SLEEP_TIME)) secondes."
       exit 1
-
-
-
-
-
-
-      
