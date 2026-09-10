@@ -7,9 +7,9 @@ stages:
 
 variables:
   MAVEN_IMAGE: maven:3.9.6-eclipse-temurin-21
-  APP_URL: https://sfe.afriklonnya.kalu-ai.com
+  APP_URL: https://sfe.afriklonnya.com
   JAR_NAME: afriklonnya-sfe-backend-1.0.0.jar
-  SERVER_JAR_PATH: /net-deploy/afrik-lonnya-sfe/backend/
+  SERVER_JAR_PATH: /var/www/sfe/
   PACKAGE_NAME: sfe-backend
   GITLAB_API_URL: "https://git.afriklonnya.com/api/v4"   # ou ${CI_API_V4_URL}
 
