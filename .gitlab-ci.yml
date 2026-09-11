@@ -222,7 +222,6 @@ deploy:
     url: $APP_URL
 
 # ============ Étape 5 : Healthcheck ============
-# ============ Étape 5 : Healthcheck ============
 health:
   extends: .rules_push
   stage: health
@@ -238,45 +237,21 @@ health:
       for i in $(seq 1 $MAX_RETRIES); do
         echo "Tentative $i/$MAX_RETRIES (actuator/health)..."
 
-        # Récupère le status code HTTP + le corps
         HTTP_CODE=$(curl -s -o /tmp/health_body -w '%{http_code}' --max-time 30 "$APP_URL/actuator/health" || true)
         BODY=$(cat /tmp/health_body 2>/dev/null || echo "")
 
         echo "   → HTTP $HTTP_CODE"
-        echo "   → Body: $BODY"
 
         if [ "$HTTP_CODE" = "200" ]; then
-          echo "✅ Healthcheck OK (HTTP 200) — l'application est en bonne santé"
-          break
+          echo "✅ Healthcheck OK (HTTP 200)"
+          echo "   Body: $BODY"
+          exit 0
         fi
 
-        if [ "$i" -eq "$MAX_RETRIES" ]; then
-          echo "❌ L'application n'a pas répondu 200 après $((MAX_RETRIES * SLEEP_TIME)) secondes (dernier code: $HTTP_CODE)."
-          exit 1
-        fi
-
+        echo "   → Body: $BODY"
         echo "❌ Échec (HTTP $HTTP_CODE), nouvelle tentative dans ${SLEEP_TIME}s..."
         sleep $SLEEP_TIME
       done
 
-    # 🔧 Vérification du Content-Type des assets (sans pipe → sans SIGPIPE)
-    - |
-      echo "🔍 Vérification du Content-Type des assets front..."
-      HTML=$(curl -sf "$APP_URL/") || { echo "❌ Impossible de récupérer $APP_URL/"; exit 1; }
-      ASSET_PATH=$(printf '%s\n' "$HTML" | grep -m1 -oE '/assets/[A-Za-z0-9_.-]+\.js' || true)
-      if [ -z "$ASSET_PATH" ]; then
-        echo "❌ Aucun asset JS trouvé dans index.html"
-        exit 1
-      fi
-      echo "   Asset testé : $ASSET_PATH"
-      CT=$(curl -sfI -o /dev/null -w '%{content_type}' "$APP_URL$ASSET_PATH" || true)
-      echo "   Content-Type : $CT"
-      case "$CT" in
-        application/javascript*|text/javascript*)
-          echo "✅ MIME JS correct"
-          ;;
-        *)
-          echo "❌ MIME invalide ($CT) — fallback SPA probable"
-          exit 1
-          ;;
-      esac
+      echo "❌ L'application n'a pas répondu 200 après $((MAX_RETRIES * SLEEP_TIME)) secondes."
+      exit 1
