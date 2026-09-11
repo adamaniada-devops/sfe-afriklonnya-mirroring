@@ -237,15 +237,25 @@ health:
       SLEEP_TIME=10
       for i in $(seq 1 $MAX_RETRIES); do
         echo "Tentative $i/$MAX_RETRIES (actuator/health)..."
-        if curl --fail --max-time 30 -s "$APP_URL/actuator/health"; then
-          echo " ✅ Actuator health OK"
+
+        # Récupère le status code HTTP + le corps
+        HTTP_CODE=$(curl -s -o /tmp/health_body -w '%{http_code}' --max-time 30 "$APP_URL/actuator/health" || true)
+        BODY=$(cat /tmp/health_body 2>/dev/null || echo "")
+
+        echo "   → HTTP $HTTP_CODE"
+        echo "   → Body: $BODY"
+
+        if [ "$HTTP_CODE" = "200" ]; then
+          echo "✅ Healthcheck OK (HTTP 200) — l'application est en bonne santé"
           break
         fi
+
         if [ "$i" -eq "$MAX_RETRIES" ]; then
-          echo "❌ L'application n'a pas démarré après $((MAX_RETRIES * SLEEP_TIME)) secondes."
+          echo "❌ L'application n'a pas répondu 200 après $((MAX_RETRIES * SLEEP_TIME)) secondes (dernier code: $HTTP_CODE)."
           exit 1
         fi
-        echo "❌ Échec, nouvelle tentative dans ${SLEEP_TIME}s..."
+
+        echo "❌ Échec (HTTP $HTTP_CODE), nouvelle tentative dans ${SLEEP_TIME}s..."
         sleep $SLEEP_TIME
       done
 
