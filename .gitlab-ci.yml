@@ -222,6 +222,7 @@ deploy:
     url: $APP_URL
 
 # ============ Étape 5 : Healthcheck ============
+# ============ Étape 5 : Healthcheck ============
 health:
   extends: .rules_push
   stage: health
@@ -248,20 +249,17 @@ health:
         sleep $SLEEP_TIME
       done
 
-    # 🔧 Vérification du Content-Type des assets (sans pipe vers head)
+    # 🔧 Vérification du Content-Type des assets (sans pipe → sans SIGPIPE)
     - |
       echo "🔍 Vérification du Content-Type des assets front..."
       HTML=$(curl -sf "$APP_URL/") || { echo "❌ Impossible de récupérer $APP_URL/"; exit 1; }
-
       ASSET_PATH=$(printf '%s\n' "$HTML" | grep -m1 -oE '/assets/[A-Za-z0-9_.-]+\.js' || true)
-
       if [ -z "$ASSET_PATH" ]; then
         echo "❌ Aucun asset JS trouvé dans index.html"
         exit 1
       fi
-
       echo "   Asset testé : $ASSET_PATH"
-      CT=$(curl -sfI "$APP_URL$ASSET_PATH" | awk -F': ' 'tolower($1)=="content-type"{print $2; exit}' | tr -d '\r')
+      CT=$(curl -sfI -o /dev/null -w '%{content_type}' "$APP_URL$ASSET_PATH" || true)
       echo "   Content-Type : $CT"
       case "$CT" in
         application/javascript*|text/javascript*)
