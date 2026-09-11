@@ -9,7 +9,7 @@ target/
 HELP.md
 
 # Artefacts de packaging (jpackage, etc.)
-dist/
+# dist/
 external-artifacts/
 *.deb
 *.rpm

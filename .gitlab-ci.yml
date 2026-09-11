@@ -9,19 +9,19 @@ variables:
   MAVEN_IMAGE: maven:3.9.6-eclipse-temurin-21
   APP_URL: https://sfe.afriklonnya.com
   JAR_NAME: afriklonnya-sfe-backend-1.0.0.jar
-  # ⚠️ PAS de slash final ici
   SERVER_JAR_PATH: /var/www/sfe
   PACKAGE_NAME: sfe-backend
   GITLAB_API_URL: "https://git.afriklonnya.com/api/v4"
-  # Nom du fichier docker-compose sur le serveur
   COMPOSE_FILE: docker-compose.production.yml
+  # 🔧 FIX : nom du service Compose à reconstruire/recréer uniquement
+  APP_SERVICE: app-sfe-backend
+  # 🔧 FIX : chemin du JAR dans le conteneur (utilisé pour la vérif md5)
+  APP_JAR_IN_CONTAINER: /app/app.jar
 
-# Règles pour les jobs qui s'exécutent uniquement lors d'un push
 .rules_push:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "develop")'
 
-# Règle pour le job de téléchargement (push ET trigger)
 .rules_download:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "trigger"'
@@ -65,8 +65,6 @@ linux-deb:
       curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" \
            --upload-file dist/sfe-backend.deb \
            "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-deb/1.0.0/sfe-backend.deb"
-  # ❌ Plus d'artifacts (110 Mo > limite GitLab → erreur 413)
-  #    Le paquet est déjà dans le Package Registry
 
 linux-rpm:
   extends: .rules_push
@@ -87,7 +85,6 @@ linux-rpm:
       curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" \
            --upload-file dist/sfe-backend.rpm \
            "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-rpm/1.0.0/sfe-backend.rpm"
-  # ❌ Plus d'artifacts (133 Mo > limite GitLab)
 
 # ============ Étape 3 : Téléchargement des paquets externes ============
 download-external-packages:
@@ -162,14 +159,18 @@ deploy:
       echo "   COMPOSE_FILE    = $COMPOSE_FILE"
       ssh -p ${SSH_PORT:-22} ${SSH_USER}@${SSH_HOST} "whoami && id && pwd && ls -ld ${SERVER_JAR_PATH}" || true
 
+    # 🔧 FIX : afficher le md5 du JAR local avant transfert (traçabilité)
+    - echo "📦 md5 du JAR à déployer :"
+    - md5sum target/${JAR_NAME}
+
     - echo "🚀 Transfert du JAR..."
     - |
-      # Supprime tout slash final résiduel pour éviter /var/www/sfe//fichier.jar
       DEST="${SERVER_JAR_PATH%/}"
       echo "➡️  Destination : ${SSH_USER}@${SSH_HOST}:${DEST}/"
       scp -P ${SSH_PORT:-22} target/${JAR_NAME} ${SSH_USER}@${SSH_HOST}:${DEST}/
 
-    - echo "🚀 Redémarrage complet du service avec reconstruction..."
+    # 🔧 FIX : build SANS cache + recreate du seul service app + vérif md5
+    - echo "🚀 Redémarrage du service applicatif (build no-cache + recreate)..."
     - |
       DEST="${SERVER_JAR_PATH%/}"
       ssh -p ${SSH_PORT:-22} ${SSH_USER}@${SSH_HOST} "
@@ -195,8 +196,25 @@ deploy:
 
         echo \"Utilisation de : \$COMPOSE -f ${COMPOSE_FILE}\"
 
-        \$COMPOSE -f ${COMPOSE_FILE} down
-        \$COMPOSE -f ${COMPOSE_FILE} up -d --build
+        # 🔧 FIX 1 : build SANS cache pour garantir la prise en compte du nouveau JAR
+        \$COMPOSE -f ${COMPOSE_FILE} build --no-cache ${APP_SERVICE}
+
+        # 🔧 FIX 2 : on ne recrée QUE le service applicatif
+        #           (postgres/redis restent intacts, pas de coupure inutile)
+        \$COMPOSE -f ${COMPOSE_FILE} up -d --force-recreate ${APP_SERVICE}
+
+        # 🔧 FIX 3 : vérification que le JAR effectivement dans le conteneur
+        #           correspond bien à celui qui vient d'être uploadé
+        HOST_MD5=\$(md5sum ${JAR_NAME} | awk '{print \$1}')
+        CTR_MD5=\$(docker exec ${APP_SERVICE} md5sum ${APP_JAR_IN_CONTAINER} | awk '{print \$1}')
+        echo \"📦 JAR md5 — host=\$HOST_MD5  container=\$CTR_MD5\"
+        if [ \"\$HOST_MD5\" != \"\$CTR_MD5\" ]; then
+          echo \"❌ ERREUR : le conteneur ne tourne PAS le bon JAR (cache Docker ?)\"
+          exit 1
+        fi
+        echo \"✅ Hash du JAR conforme entre l'hôte et le conteneur\"
+
+        # Nettoyage des images orphelines (ancienne version du tag latest)
         docker image prune -f
       "
   environment:
@@ -217,13 +235,33 @@ health:
       MAX_RETRIES=12
       SLEEP_TIME=10
       for i in $(seq 1 $MAX_RETRIES); do
-        echo "Tentative $i/$MAX_RETRIES..."
+        echo "Tentative $i/$MAX_RETRIES (actuator/health)..."
         if curl --fail --max-time 30 "$APP_URL/actuator/health"; then
-          echo "✅ L'application est en bonne santé !"
-          exit 0
+          echo "✅ Actuator health OK"
+          break
+        fi
+        if [ "$i" -eq "$MAX_RETRIES" ]; then
+          echo "❌ L'application n'a pas démarré après $((MAX_RETRIES * SLEEP_TIME)) secondes."
+          exit 1
         fi
         echo "❌ Échec, nouvelle tentative dans ${SLEEP_TIME}s..."
         sleep $SLEEP_TIME
       done
-      echo "❌ L'application n'a pas démarré après $((MAX_RETRIES * SLEEP_TIME)) secondes."
-      exit 1
+
+    # 🔧 FIX 4 : vérification que les assets front sont bien servis
+    #           avec un Content-Type JavaScript (et non text/html par fallback SPA)
+    - |
+      echo "🔍 Vérification du Content-Type des assets front..."
+      # Récupère un asset JS réel depuis index.html (premier module ES)
+      ASSET_PATH=$(curl -sf "$APP_URL/" | grep -oE '/assets/[A-Za-z0-9_.-]+\.js' | head -n1)
+      if [ -z "$ASSET_PATH" ]; then
+        echo "❌ Aucun asset JS trouvé dans index.html"
+        exit 1
+      fi
+      echo "   Asset testé : $ASSET_PATH"
+      CT=$(curl -sfI "$APP_URL$ASSET_PATH" | awk -F': ' 'tolower($1)=="content-type"{print $2}' | tr -d '\r')
+      echo "   Content-Type : $CT"
+      case "$CT" in
+        application/javascript*|text/javascript*) echo "✅ MIME JS correct" ;;
+        *) echo "❌ MIME invalide ($CT) — le front est probablement mal servi (fallback SPA ?)"; exit 1 ;;
+      esac
