@@ -236,8 +236,8 @@ health:
       SLEEP_TIME=10
       for i in $(seq 1 $MAX_RETRIES); do
         echo "Tentative $i/$MAX_RETRIES (actuator/health)..."
-        if curl --fail --max-time 30 "$APP_URL/actuator/health"; then
-          echo "✅ Actuator health OK"
+        if curl --fail --max-time 30 -s "$APP_URL/actuator/health"; then
+          echo " ✅ Actuator health OK"
           break
         fi
         if [ "$i" -eq "$MAX_RETRIES" ]; then
@@ -248,20 +248,27 @@ health:
         sleep $SLEEP_TIME
       done
 
-    # 🔧 FIX 4 : vérification que les assets front sont bien servis
-    #           avec un Content-Type JavaScript (et non text/html par fallback SPA)
+    # 🔧 Vérification du Content-Type des assets (sans pipe vers head)
     - |
       echo "🔍 Vérification du Content-Type des assets front..."
-      # Récupère un asset JS réel depuis index.html (premier module ES)
-      ASSET_PATH=$(curl -sf "$APP_URL/" | grep -oE '/assets/[A-Za-z0-9_.-]+\.js' | head -n1)
+      HTML=$(curl -sf "$APP_URL/") || { echo "❌ Impossible de récupérer $APP_URL/"; exit 1; }
+
+      ASSET_PATH=$(printf '%s\n' "$HTML" | grep -m1 -oE '/assets/[A-Za-z0-9_.-]+\.js' || true)
+
       if [ -z "$ASSET_PATH" ]; then
         echo "❌ Aucun asset JS trouvé dans index.html"
         exit 1
       fi
+
       echo "   Asset testé : $ASSET_PATH"
-      CT=$(curl -sfI "$APP_URL$ASSET_PATH" | awk -F': ' 'tolower($1)=="content-type"{print $2}' | tr -d '\r')
+      CT=$(curl -sfI "$APP_URL$ASSET_PATH" | awk -F': ' 'tolower($1)=="content-type"{print $2; exit}' | tr -d '\r')
       echo "   Content-Type : $CT"
       case "$CT" in
-        application/javascript*|text/javascript*) echo "✅ MIME JS correct" ;;
-        *) echo "❌ MIME invalide ($CT) — le front est probablement mal servi (fallback SPA ?)"; exit 1 ;;
+        application/javascript*|text/javascript*)
+          echo "✅ MIME JS correct"
+          ;;
+        *)
+          echo "❌ MIME invalide ($CT) — fallback SPA probable"
+          exit 1
+          ;;
       esac
