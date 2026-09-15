@@ -26,6 +26,8 @@ public class AuthDTO {
         private String email;
         private String phone;
         private UUID profileId;
+        private String profileName;          // bonus : utile côté client
+        private Set<String> permissions;     // ← AJOUT : noms des permissions
     }
 
     @Data

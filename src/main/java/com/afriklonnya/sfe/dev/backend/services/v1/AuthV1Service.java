@@ -1,6 +1,7 @@
 package com.afriklonnya.sfe.dev.backend.services.v1;
 
 import com.afriklonnya.sfe.dev.backend.dtos.AuthDTO.*;
+import com.afriklonnya.sfe.dev.backend.entities.Permission;
 import com.afriklonnya.sfe.dev.backend.entities.Profile;
 import com.afriklonnya.sfe.dev.backend.entities.Taxpayer;
 import com.afriklonnya.sfe.dev.backend.entities.User;
@@ -43,13 +44,13 @@ public class AuthV1Service {
         public AuthResponse login(LoginRequest request) {
                 Authentication authentication;
                 try {
-                authentication = authenticationManager.authenticate(
-                        new UsernamePasswordAuthenticationToken(request.getIdentifier(), request.getPassword())
-                );
+                        authentication = authenticationManager.authenticate(
+                                new UsernamePasswordAuthenticationToken(request.getIdentifier(), request.getPassword())
+                        );
                 } catch (BadCredentialsException e) {
-                throw new RuntimeException("Identifiant ou mot de passe incorrect");
+                        throw new RuntimeException("Identifiant ou mot de passe incorrect");
                 } catch (DisabledException e) {
-                throw new RuntimeException("Compte désactivé, veuillez contacter l'administrateur");
+                        throw new RuntimeException("Compte désactivé, veuillez contacter l'administrateur");
                 }
 
                 UserPrincipal principal = (UserPrincipal) authentication.getPrincipal();
@@ -67,19 +68,19 @@ public class AuthV1Service {
         public AuthResponse refreshToken(RefreshTokenRequest request) {
                 String oldToken = request.getRefreshToken();
                 if (jwtUtil.isTokenRevoked(oldToken)) {
-                throw new RuntimeException("Token révoqué, veuillez vous reconnecter");
+                        throw new RuntimeException("Token révoqué, veuillez vous reconnecter");
                 }
 
                 String username = jwtUtil.extractUsername(oldToken);
                 if (username == null) {
-                throw new RuntimeException("Token invalide");
+                        throw new RuntimeException("Token invalide");
                 }
 
                 User user = userRepository.findByIdentifier(username)
                         .orElseThrow(() -> new RuntimeException("Utilisateur non trouvé"));
 
                 if (Boolean.FALSE.equals(user.getActive())) {
-                throw new RuntimeException("Compte désactivé");
+                        throw new RuntimeException("Compte désactivé");
                 }
 
                 ensureUserHasValidLicense(user);
@@ -95,9 +96,9 @@ public class AuthV1Service {
         @Transactional
         public void logout(String authHeader) {
                 if (authHeader != null && authHeader.startsWith("Bearer ")) {
-                String token = authHeader.substring(7);
-                jwtUtil.revokeToken(token);
-                log.debug("Token révoqué avec succès");
+                        String token = authHeader.substring(7);
+                        jwtUtil.revokeToken(token);
+                        log.debug("Token révoqué avec succès");
                 }
         }
 
@@ -113,11 +114,7 @@ public class AuthV1Service {
                         .phone(user.getPhone())
                         .active(user.getActive())
                         .profileName(user.getProfile() != null ? user.getProfile().getName() : null)
-                        .permissions(user.getProfile() != null && user.getProfile().getPermissions() != null ?
-                                user.getProfile().getPermissions().stream()
-                                        .map(permission -> permission.getName())
-                                        .collect(Collectors.toSet()) :
-                                Collections.emptySet())
+                        .permissions(extractPermissionNames(user.getProfile()))
                         .build();
         }
 
@@ -141,32 +138,49 @@ public class AuthV1Service {
 
                 if (!hasValidLicense) {
                         throw new RuntimeException(
-                        "Aucune licence active n'a été trouvée pour votre organisation " +
-                        taxpayerId + " (taxpayerId: " + taxpayerId + ")." +
-                        taxpayerName + " (taxpayerName: " + taxpayerName + ")." +
-                        ifu + " (IFU: " + ifu + ")."
+                                "Aucune licence active n'a été trouvée pour votre organisation " +
+                                        taxpayerId + " (taxpayerId: " + taxpayerId + ")." +
+                                        taxpayerName + " (taxpayerName: " + taxpayerName + ")." +
+                                        ifu + " (IFU: " + ifu + ")."
                         );
                 }
         }
 
         private AuthResponse buildAuthResponse(User user, String token) {
+                Profile profile = user.getProfile();
                 return AuthResponse.builder()
                         .token(token)
                         .userId(user.getId())
                         .username(user.getUsername())
                         .email(user.getEmail())
                         .phone(user.getPhone())
-                        .profileId(user.getProfile() != null ? user.getProfile().getId() : null)
+                        .profileId(profile != null ? profile.getId() : null)
+                        .profileName(profile != null ? profile.getName() : null)
+                        .permissions(extractPermissionNames(profile))  // ← AJOUT
                         .build();
+        }
+
+        /**
+         * Extrait les noms des permissions depuis le profil.
+         * Renvoie un Set vide si aucun profil/permission.
+         */
+        private Set<String> extractPermissionNames(Profile profile) {
+                if (profile == null || profile.getPermissions() == null || profile.getPermissions().isEmpty()) {
+                        return Collections.emptySet();
+                }
+                return profile.getPermissions().stream()
+                        .map(Permission::getName)
+                        .filter(name -> name != null && !name.isBlank())
+                        .collect(Collectors.toSet());
         }
 
         private UserPrincipal buildUserPrincipal(User user) {
                 Set<SimpleGrantedAuthority> authorities = Collections.emptySet();
                 Profile profile = user.getProfile();
                 if (profile != null && profile.getPermissions() != null) {
-                authorities = profile.getPermissions().stream()
-                        .map(permission -> new SimpleGrantedAuthority(permission.getName()))
-                        .collect(Collectors.toSet());
+                        authorities = profile.getPermissions().stream()
+                                .map(permission -> new SimpleGrantedAuthority(permission.getName()))
+                                .collect(Collectors.toSet());
                 }
 
                 return new UserPrincipal(
