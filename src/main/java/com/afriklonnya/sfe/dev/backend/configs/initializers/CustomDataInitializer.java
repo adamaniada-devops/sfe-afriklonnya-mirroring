@@ -17,13 +17,6 @@ public class CustomDataInitializer implements CommandLineRunner {
     private final TaxGroupInitializer taxGroupInitializer;
     private final WithholdingTaxGroupInitializer withholdingTaxGroupInitializer;
 
-    private final PointOfSaleInitializer pointOfSaleInitializer;
-    private final CustomerInitializer customerInitializer;
-
-    private final McfConfigInitializer mcfConfigInitializer;
-    private final SystemParameterInitializer systemParameterInitializer;
-    private final CounterInitializer counterInitializer;
-
     @Override
     public void run(String... args) throws Exception {
         
@@ -35,15 +28,5 @@ public class CustomDataInitializer implements CommandLineRunner {
         // Initialisation des référentiels fiscaux
         taxGroupInitializer.run(args);
         withholdingTaxGroupInitializer.run(args);
-
-        pointOfSaleInitializer.run(args);
-        customerInitializer.run(args);
-        
-        // Initialisation de la configuration MCF (dépend du contribuable)
-        mcfConfigInitializer.run(args);
-
-        systemParameterInitializer.run(args);
-
-        counterInitializer.run(args);
     }
 }
