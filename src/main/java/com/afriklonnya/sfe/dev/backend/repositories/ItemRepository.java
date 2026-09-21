@@ -27,6 +27,26 @@ public interface ItemRepository extends JpaRepository<Item, UUID>, JpaSpecificat
      */
     boolean existsByItemCode(String itemCode);
 
+    // ====================== MÉTHODES MULTI-TENANT ======================
+
+    /**
+     * Vérifie l'existence d'un article par code, scopé sur le contribuable.
+     * Indispensable pour l'initialisation (idempotence par tenant).
+     */
+    boolean existsByTaxpayerIdAndItemCode(UUID taxpayerId, String itemCode);
+
+    /**
+     * Récupère un article par code, scopé sur le contribuable.
+     */
+    Optional<Item> findByTaxpayerIdAndItemCode(UUID taxpayerId, String itemCode);
+
+    /**
+     * Liste tous les articles d'un contribuable.
+     */
+    List<Item> findByTaxpayerId(UUID taxpayerId);
+
+    // ====================== SUPPRESSION LOGIQUE EN MASSE ======================
+
     /**
      * Suppression logique en masse.
      * Utilisation du champ 'deleted' (hérité de AbstractAuditingEntity).

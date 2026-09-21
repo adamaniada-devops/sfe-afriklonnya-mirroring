@@ -1,0 +1,257 @@
+stages:
+  - build
+  - package
+  - download
+  - deploy
+  - health
+
+variables:
+  MAVEN_IMAGE: maven:3.9.6-eclipse-temurin-21
+  APP_URL: https://sfe.afriklonnya.com
+  JAR_NAME: afriklonnya-sfe-backend-1.0.0.jar
+  SERVER_JAR_PATH: /var/www/sfe
+  PACKAGE_NAME: sfe-backend
+  GITLAB_API_URL: "https://git.afriklonnya.com/api/v4"
+  COMPOSE_FILE: docker-compose.production.yml
+  # 🔧 FIX : nom du service Compose à reconstruire/recréer uniquement
+  APP_SERVICE: app-sfe-backend
+  # 🔧 FIX : chemin du JAR dans le conteneur (utilisé pour la vérif md5)
+  APP_JAR_IN_CONTAINER: /app/app.jar
+
+.rules_push:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "develop")'
+
+.rules_download:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "trigger"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && ($CI_COMMIT_BRANCH == "main" || $CI_COMMIT_BRANCH == "develop")'
+
+# ============ Étape 1 : Build ============
+build:
+  extends: .rules_push
+  stage: build
+  image: ${MAVEN_IMAGE}
+  tags:
+    - deploy
+  script:
+    - mvn clean package -DskipTests -B
+  artifacts:
+    paths:
+      - target/${JAR_NAME}
+    expire_in: 1 week
+  cache:
+    key: maven-$CI_COMMIT_REF_SLUG
+    paths:
+      - .m2/repository
+
+# ============ Étape 2 : Packaging natif Linux ============
+linux-deb:
+  extends: .rules_push
+  stage: package
+  image: ${MAVEN_IMAGE}
+  tags:
+    - deploy
+  dependencies:
+    - build
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends fakeroot
+  script:
+    - mkdir -p dist
+    - $JAVA_HOME/bin/jpackage --type deb --name ${PACKAGE_NAME} --input target --main-jar ${JAR_NAME} --dest dist --linux-shortcut
+    - mv dist/*.deb dist/sfe-backend.deb
+    - |
+      echo "📤 Upload de sfe-backend.deb vers le registre"
+      curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" \
+           --upload-file dist/sfe-backend.deb \
+           "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-deb/1.0.0/sfe-backend.deb"
+
+linux-rpm:
+  extends: .rules_push
+  stage: package
+  image: ${MAVEN_IMAGE}
+  tags:
+    - deploy
+  dependencies:
+    - build
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends rpm
+  script:
+    - mkdir -p dist
+    - $JAVA_HOME/bin/jpackage --type rpm --name ${PACKAGE_NAME} --input target --main-jar ${JAR_NAME} --dest dist --linux-shortcut
+    - mv dist/*.rpm dist/sfe-backend.rpm
+    - |
+      echo "📤 Upload de sfe-backend.rpm vers le registre"
+      curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" \
+           --upload-file dist/sfe-backend.rpm \
+           "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-rpm/1.0.0/sfe-backend.rpm"
+
+# ============ Étape 3 : Téléchargement des paquets externes ============
+download-external-packages:
+  extends: .rules_download
+  stage: download
+  image: curlimages/curl:latest
+  tags:
+    - deploy
+  script:
+    - mkdir -p external-artifacts
+    - |
+      download_pkg() {
+        local pkg_name=$1
+        local file_name=$2
+        local max_retries=5
+        local retry=0
+        local url="${GITLAB_API_URL}/projects/$CI_PROJECT_ID/packages/generic/$pkg_name/1.0.0/$file_name"
+
+        echo "📥 Téléchargement de $file_name (depuis $pkg_name)..."
+        until curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" -o "external-artifacts/$file_name" "$url"; do
+          retry=$((retry+1))
+          if [ $retry -ge $max_retries ]; then
+            echo "❌ Fichier $file_name introuvable après $max_retries tentatives"
+            exit 1
+          fi
+          echo "Fichier indisponible, tentative $retry/$max_retries dans 10s..."
+          sleep 10
+        done
+        echo "✅ $file_name téléchargé !"
+      }
+
+      if [ "$CI_PIPELINE_SOURCE" = "trigger" ]; then
+        echo "🔔 Pipeline trigger détecté : téléchargement de tous les paquets..."
+        download_pkg "sfe-afriklonnya-windows" "sfe-backend-windows.msi"
+        download_pkg "sfe-afriklonnya-macos-dmg" "sfe-backend-macos.dmg"
+        download_pkg "sfe-afriklonnya-macos-pkg" "sfe-backend-macos.pkg"
+        download_pkg "sfe-afriklonnya-linux-deb" "sfe-backend.deb"
+        download_pkg "sfe-afriklonnya-linux-rpm" "sfe-backend.rpm"
+      else
+        echo "🔁 Pipeline push détecté : téléchargement uniquement des paquets Linux..."
+        download_pkg "sfe-afriklonnya-linux-deb" "sfe-backend.deb"
+        download_pkg "sfe-afriklonnya-linux-rpm" "sfe-backend.rpm"
+      fi
+  artifacts:
+    paths:
+      - external-artifacts/
+    expire_in: 1 week
+
+# ============ Étape 4 : Déploiement (JAR + Docker) ============
+deploy:
+  extends: .rules_push
+  stage: deploy
+  image: ${MAVEN_IMAGE}
+  tags:
+    - deploy
+  dependencies:
+    - build
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends openssh-client
+    - mkdir -p ~/.ssh && chmod 700 ~/.ssh
+    - echo "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/id_rsa
+    - chmod 600 ~/.ssh/id_rsa
+    - ssh-keyscan -p ${SSH_PORT:-22} $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
+  script:
+    # 🔍 Diagnostic : identifie l'utilisateur, son dossier, et les droits
+    - |
+      echo "🔍 Diagnostic SSH :"
+      echo "   SSH_USER        = $SSH_USER"
+      echo "   SSH_HOST        = $SSH_HOST"
+      echo "   SSH_PORT        = ${SSH_PORT:-22}"
+      echo "   SERVER_JAR_PATH = $SERVER_JAR_PATH"
+      echo "   COMPOSE_FILE    = $COMPOSE_FILE"
+      ssh -p ${SSH_PORT:-22} ${SSH_USER}@${SSH_HOST} "whoami && id && pwd && ls -ld ${SERVER_JAR_PATH}" || true
+
+    # 🔧 FIX : afficher le md5 du JAR local avant transfert (traçabilité)
+    - echo "📦 md5 du JAR à déployer :"
+    - md5sum target/${JAR_NAME}
+
+    - echo "🚀 Transfert du JAR..."
+    - |
+      DEST="${SERVER_JAR_PATH%/}"
+      echo "➡️  Destination : ${SSH_USER}@${SSH_HOST}:${DEST}/"
+      scp -P ${SSH_PORT:-22} target/${JAR_NAME} ${SSH_USER}@${SSH_HOST}:${DEST}/
+
+    # 🔧 FIX : build SANS cache + recreate du seul service app + vérif md5
+    - echo "🚀 Redémarrage du service applicatif (build no-cache + recreate)..."
+    - |
+      DEST="${SERVER_JAR_PATH%/}"
+      ssh -p ${SSH_PORT:-22} ${SSH_USER}@${SSH_HOST} "
+        set -e
+        cd ${DEST}
+
+        # Vérifie que le fichier compose existe bien
+        if [ ! -f '${COMPOSE_FILE}' ]; then
+          echo \"❌ Fichier compose introuvable : ${DEST}/${COMPOSE_FILE}\"
+          ls -la
+          exit 1
+        fi
+
+        # Détection du binaire : plugin V2 (docker compose) ou V1 (docker-compose)
+        if docker compose version &> /dev/null; then
+          COMPOSE='docker compose'
+        elif command -v docker-compose &> /dev/null; then
+          COMPOSE='docker-compose'
+        else
+          echo \"❌ Ni 'docker compose' ni 'docker-compose' disponibles sur le serveur\"
+          exit 1
+        fi
+
+        echo \"Utilisation de : \$COMPOSE -f ${COMPOSE_FILE}\"
+
+        # 🔧 FIX 1 : build SANS cache pour garantir la prise en compte du nouveau JAR
+        \$COMPOSE -f ${COMPOSE_FILE} build --no-cache ${APP_SERVICE}
+
+        # 🔧 FIX 2 : on ne recrée QUE le service applicatif
+        #           (postgres/redis restent intacts, pas de coupure inutile)
+        \$COMPOSE -f ${COMPOSE_FILE} up -d --force-recreate ${APP_SERVICE}
+
+        # 🔧 FIX 3 : vérification que le JAR effectivement dans le conteneur
+        #           correspond bien à celui qui vient d'être uploadé
+        HOST_MD5=\$(md5sum ${JAR_NAME} | awk '{print \$1}')
+        CTR_MD5=\$(docker exec ${APP_SERVICE} md5sum ${APP_JAR_IN_CONTAINER} | awk '{print \$1}')
+        echo \"📦 JAR md5 — host=\$HOST_MD5  container=\$CTR_MD5\"
+        if [ \"\$HOST_MD5\" != \"\$CTR_MD5\" ]; then
+          echo \"❌ ERREUR : le conteneur ne tourne PAS le bon JAR (cache Docker ?)\"
+          exit 1
+        fi
+        echo \"✅ Hash du JAR conforme entre l'hôte et le conteneur\"
+
+        # Nettoyage des images orphelines (ancienne version du tag latest)
+        docker image prune -f
+      "
+  environment:
+    name: production
+    url: $APP_URL
+
+# ============ Étape 5 : Healthcheck ============
+health:
+  extends: .rules_push
+  stage: health
+  image: alpine:latest
+  tags:
+    - deploy
+  script:
+    - apk add --no-cache curl
+    - echo "🔍 Vérification de la santé de l'application..."
+    - |
+      MAX_RETRIES=12
+      SLEEP_TIME=10
+      for i in $(seq 1 $MAX_RETRIES); do
+        echo "Tentative $i/$MAX_RETRIES (actuator/health)..."
+
+        HTTP_CODE=$(curl -s -o /tmp/health_body -w '%{http_code}' --max-time 30 "$APP_URL/actuator/health" || true)
+        BODY=$(cat /tmp/health_body 2>/dev/null || echo "")
+
+        echo "   → HTTP $HTTP_CODE"
+
+        if [ "$HTTP_CODE" = "200" ]; then
+          echo "✅ Healthcheck OK (HTTP 200)"
+          echo "   Body: $BODY"
+          exit 0
+        fi
+
+        echo "   → Body: $BODY"
+        echo "❌ Échec (HTTP $HTTP_CODE), nouvelle tentative dans ${SLEEP_TIME}s..."
+        sleep $SLEEP_TIME
+      done
+
+      echo "❌ L'application n'a pas répondu 200 après $((MAX_RETRIES * SLEEP_TIME)) secondes."
+      exit 1

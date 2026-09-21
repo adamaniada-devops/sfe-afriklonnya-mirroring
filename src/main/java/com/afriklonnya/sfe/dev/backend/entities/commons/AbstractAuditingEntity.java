@@ -1,5 +1,6 @@
 package com.afriklonnya.sfe.dev.backend.entities.commons;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
@@ -15,6 +16,15 @@ import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
 
+/**
+ * Classe de base commune à toutes les entités persistées.
+ *
+ * <p><b>Note Jackson :</b> l'annotation {@link JsonIgnoreProperties} exclut les champs
+ * techniques injectés par Hibernate dans ses proxies (<code>hibernateLazyInitializer</code>
+ * et <code>handler</code>). Sans cela, la sérialisation JSON d'une entité associée via une
+ * relation lazy échoue avec {@code No serializer found for class ByteBuddyInterceptor},
+ * notamment lors de la construction du snapshot du journal électronique inaltérable.</p>
+ */
 @Getter
 @Setter
 @SuperBuilder
@@ -22,6 +32,7 @@ import java.util.UUID;
 @AllArgsConstructor
 @MappedSuperclass
 @EntityListeners(AuditingEntityListener.class)
+@JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
 public abstract class AbstractAuditingEntity implements Serializable {
 
     @Version

@@ -3,25 +3,40 @@ package com.afriklonnya.sfe.dev.backend.configs.initializers;
 import com.afriklonnya.sfe.dev.backend.entities.*;
 import com.afriklonnya.sfe.dev.backend.enums.CounterType;
 import com.afriklonnya.sfe.dev.backend.enums.CustomerType;
+import com.afriklonnya.sfe.dev.backend.enums.InvoiceStatus;
+import com.afriklonnya.sfe.dev.backend.enums.InvoiceType;
 import com.afriklonnya.sfe.dev.backend.enums.ItemType;
+import com.afriklonnya.sfe.dev.backend.enums.PriceMode;
 import com.afriklonnya.sfe.dev.backend.enums.StockMovementType;
 import com.afriklonnya.sfe.dev.backend.repositories.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.CommandLineRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.text.Normalizer;
+import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
+/**
+ * Onboarding complet d'un contribuable : création du contribuable, de son profil SUPER_ADMIN,
+ * des utilisateurs, points de vente, clients, configuration MCF, paramètres système,
+ * compteurs, articles/stocks et enfin une facture de test en attente de signature
+ * (statut {@link InvoiceStatus#PENDING_SIGNATURE}, immédiatement certifiable auprès du MCF).
+ *
+ * <p><b>Important :</b> cette classe n'implémente <b>pas</b> {@link org.springframework.boot.CommandLineRunner}.
+ * Elle est invoquée <b>une seule fois</b> par {@link CustomDataInitializer} pour garantir
+ * un ordre d'initialisation maîtrisé (après les permissions, groupes TVA et PSVB)
+ * et éviter une double exécution par Spring Boot.</p>
+ */
 @Component
 @RequiredArgsConstructor
 @Slf4j
-public class TaxpayerOnboardingInitializer implements CommandLineRunner {
+public class TaxpayerOnboardingInitializer {
 
     private final TaxpayerRepository taxpayerRepository;
     private final ProfileRepository profileRepository;
@@ -33,8 +48,11 @@ public class TaxpayerOnboardingInitializer implements CommandLineRunner {
     private final SystemParameterRepository systemParameterRepository;
     private final CounterRepository counterRepository;
     private final TaxGroupRepository taxGroupRepository;
+    private final WithholdingTaxGroupRepository withholdingTaxGroupRepository;
     private final ItemRepository itemRepository;
     private final StockMovementRepository stockMovementRepository;
+    private final InvoiceRepository invoiceRepository;
+    private final InvoiceLineRepository invoiceLineRepository;
     private final PasswordEncoder passwordEncoder;
 
     private static final String DEFAULT_IFU = "00012345A";
@@ -45,17 +63,27 @@ public class TaxpayerOnboardingInitializer implements CommandLineRunner {
     private static final String LICENSE_PREFIX = "SFE_LICENSE_";
     private static final String TAXPAYER_PREFIX = "SFE_TAXPAYER_";
 
-    private static final String TVA_REGIME_DEROGATOIRE = "TVA régime dérogatoire";
+    /**
+     * Numéro de la facture de test générée automatiquement.
+     * Elle est créée en {@code PENDING_SIGNATURE} pour être immédiatement certifiable.
+     */
+    private static final String SEED_INVOICE_NUMBER = "SEED-001";
+    private static final String DEFAULT_CURRENCY = "XOF";
 
     private static final List<AdminConfig> DEFAULT_ADMINS = List.of(
-            new AdminConfig("lamine.zoungrana", "laminezoungrana@gmail.com", "+22672000000", "3ZJIf2V0Y3gRVpjrNqthLMT8E0po7hBmlMfDuUwpBl75ZehvYB", "Lamine", "ZOUNGRANA"),
-            new AdminConfig("abdoulaye.compaore", "abdoulayecompaore@gmail.com", "+22672000000", "lkqXSYEcjMsMnAnCAHcHT6QjTwTVDf", "Abdoulaye", "COMPAORE")
+            new AdminConfig("lamine.zoungrana", "laminezoungrana@gmail.com", "+22672000000",
+                    "3ZJIf2V0Y3gRVpjrNqthLMT8E0po7hBmlMfDuUwpBl75ZehvYB",
+                    "Lamine", "ZOUNGRANA")
+            // new AdminConfig("abdoulaye.compaore", ...)
     );
 
-    @Override
+    /**
+     * Point d'entrée appelé par {@link CustomDataInitializer}.
+     * La signature reste compatible avec un appel type {@code run(args)}.
+     */
     @Transactional
     public void run(String... args) {
-        log.info("=== Initialisation complète : Taxpayer + Profil + Utilisateurs + POS + Clients + MCF + Paramètres + Compteurs + TVA + Articles ===");
+        log.info("=== Initialisation complète : Taxpayer + Profil + Users + POS + Clients + MCF + Params + Compteurs + Articles + Facture PENDING_SIGNATURE ===");
 
         Taxpayer taxpayer = initializeTaxpayer();
         if (taxpayer == null) {
@@ -70,14 +98,13 @@ public class TaxpayerOnboardingInitializer implements CommandLineRunner {
         }
 
         initializeSuperAdminUsers(superAdminProfile);
-
         initializePointsOfSale(taxpayer);
         initializeCustomers(taxpayer);
         initializeMcfConfig(taxpayer);
         initializeSystemParameters();
         initializeCounters();
-        initializeTaxGroups();
         initializeItems(taxpayer);
+        initializeSeedInvoice(taxpayer);
 
         log.info("=== Initialisation complète terminée avec succès ===");
     }
@@ -110,7 +137,7 @@ public class TaxpayerOnboardingInitializer implements CommandLineRunner {
                 BankAccount.builder()
                         .accountNumber("BF123456789")
                         .bankName("Bank Of Africa - Burkina Faso")
-                        .currency("XOF")
+                        .currency(DEFAULT_CURRENCY)
                         .taxpayer(taxpayer)
                         .active(true)
                         .build()
@@ -199,7 +226,22 @@ public class TaxpayerOnboardingInitializer implements CommandLineRunner {
         log.info("3. Création des utilisateurs Super Admin...");
 
         for (AdminConfig admin : DEFAULT_ADMINS) {
-            if (!userRepository.existsByUsername(admin.username())) {
+            try {
+                if (userRepository.existsByUsername(admin.username())) {
+                    log.debug("L'utilisateur Super Admin '{}' existe déjà (username).", admin.username());
+                    continue;
+                }
+                if (userRepository.existsByPhone(admin.phone())) {
+                    log.warn("Utilisateur Super Admin '{}' ignoré : téléphone {} déjà utilisé par un autre compte.",
+                            admin.username(), admin.phone());
+                    continue;
+                }
+                if (userRepository.existsByEmail(admin.email())) {
+                    log.warn("Utilisateur Super Admin '{}' ignoré : email {} déjà utilisé par un autre compte.",
+                            admin.username(), admin.email());
+                    continue;
+                }
+
                 User user = User.builder()
                         .firstName(admin.firstName())
                         .lastName(admin.lastName())
@@ -213,8 +255,10 @@ public class TaxpayerOnboardingInitializer implements CommandLineRunner {
 
                 userRepository.save(user);
                 log.info("Utilisateur Super Admin '{}' créé avec succès.", admin.username());
-            } else {
-                log.debug("L'utilisateur Super Admin '{}' existe déjà.", admin.username());
+
+            } catch (Exception e) {
+                log.error("Échec de création de l'utilisateur Super Admin '{}' : {}",
+                        admin.username(), e.getMessage());
             }
         }
     }
@@ -371,7 +415,7 @@ public class TaxpayerOnboardingInitializer implements CommandLineRunner {
                     log.debug("Client {} (Type: {}) existe déjà.", customer.getName(), customer.getCustomerType());
                 }
             } catch (Exception e) {
-                log.error("Erreur lors de la création du client {} : {}", customer.getName(), e.getMessage(), e);
+                log.error("Erreur lors de la création du client {} : {}", customer.getName(), e.getMessage());
             }
         });
     }
@@ -450,64 +494,31 @@ public class TaxpayerOnboardingInitializer implements CommandLineRunner {
         }
     }
 
-    // ==================== 9. GROUPES DE TAXATION (TVA) ====================
-
-    private void initializeTaxGroups() {
-        log.info("9. Initialisation des groupes de taxation (TVA)...");
-
-        List<TaxGroupData> groups = List.of(
-                new TaxGroupData("Groupe A", "A", "Exonéré", 0.0),
-                new TaxGroupData("Groupe B", "B", "TVA taxable 1", 18.0),
-                new TaxGroupData("Groupe C", "C", "TVA taxable 2", 10.0),
-                new TaxGroupData("Groupe D", "D", "Exportation de produits taxables", 0.0),
-                new TaxGroupData("Groupe E", "E", TVA_REGIME_DEROGATOIRE, 0.0),
-                new TaxGroupData("Groupe F", "F", TVA_REGIME_DEROGATOIRE, 18.0),
-                new TaxGroupData("Groupe G", "G", TVA_REGIME_DEROGATOIRE, 10.0),
-                new TaxGroupData("Groupe H", "H", "Régime synthétique", 0.0),
-                new TaxGroupData("Groupe I", "I", "Consignation d'emballage", 0.0),
-                new TaxGroupData("Groupe J", "J", "Dépôts, garantie et caution", 0.0),
-                new TaxGroupData("Groupe K", "K", "Débours", 0.0),
-                new TaxGroupData("Groupe L", "L", "TDT - Taxe de développement touristique", 10.0),
-                new TaxGroupData("Groupe M", "M", "Taxe de séjour hôtelier perçue par les communes", 10.0),
-                new TaxGroupData("Groupe N", "N", "PBA - Droits fixes en fonction de la destination et de la classe", 0.0),
-                new TaxGroupData("Groupe O", "O", "Réservé", 0.0),
-                new TaxGroupData("Groupe P", "P", "Réservé", 0.0)
-        );
-
-        for (TaxGroupData data : groups) {
-            createTaxGroupIfNotExists(data);
-        }
-    }
-
-    private void createTaxGroupIfNotExists(TaxGroupData data) {
-        if (!taxGroupRepository.existsByLabel(data.label())) {
-            TaxGroup taxGroup = TaxGroup.builder()
-                    .name(data.name())
-                    .label(data.label())
-                    .description(data.description())
-                    .vatRate(BigDecimal.valueOf(data.rate()))
-                    .build();
-
-            taxGroupRepository.save(taxGroup);
-            log.debug("Groupe de taxation '{}' créé.", data.label());
-        }
-    }
-
-    // ==================== 10. ARTICLES ET STOCKS ====================
+    // ==================== 9. ARTICLES ET STOCKS ====================
+    // NB : Les groupes de taxation (TVA) sont initialisés ailleurs.
+    //      Ici on ne fait que s'y référer en lecture seule.
 
     private void initializeItems(Taxpayer taxpayer) {
-        log.info("10. Initialisation des articles et de leurs stocks...");
+        log.info("9. Initialisation des articles et de leurs stocks...");
 
-        // Récupérer un groupe de taxe par défaut (B = TVA 18%)
-        TaxGroup defaultTaxGroup = taxGroupRepository.findByLabel("B")
-                .orElseThrow(() -> new IllegalStateException("Groupe de taxe 'B' introuvable. Assurez-vous que les groupes de taxation sont initialisés."));
+        // Groupe de taxe par défaut (doit déjà exister, sinon les articles sont ignorés)
+        TaxGroup defaultTaxGroup = taxGroupRepository.findByLabel("B").orElse(null);
+        if (defaultTaxGroup == null) {
+            log.warn("Groupe de taxe 'B' introuvable. Aucun article ne sera initialisé.");
+            return;
+        }
 
         List<ItemData> items = List.of(
-                new ItemData("ART001", "Ordinateur portable HP", ItemType.LOCBIE, "pièce", new BigDecimal("450000.00"), new BigDecimal("15"), "B", new BigDecimal("0")),
-                new ItemData("ART002", "Imprimante laser Canon", ItemType.LOCBIE, "pièce", new BigDecimal("120000.00"), new BigDecimal("10"), "B", new BigDecimal("0")),
-                new ItemData("ART003", "Ramette papier A4", ItemType.LOCBIE, "ramette", new BigDecimal("3500.00"), new BigDecimal("200"), "B", new BigDecimal("0")),
-                new ItemData("ART004", "Prestation de service - Maintenance", ItemType.LOCSER, "heure", new BigDecimal("25000.00"), new BigDecimal("0"), "B", new BigDecimal("0")),
-                new ItemData("ART005", "Logiciel de gestion", ItemType.IMPBIE, "licence", new BigDecimal("800000.00"), new BigDecimal("5"), "B", new BigDecimal("0"))
+                new ItemData("ART001", "Ordinateur portable HP", ItemType.LOCBIE, "pièce",
+                        new BigDecimal("450000.00"), new BigDecimal("15"), "B", new BigDecimal("0")),
+                new ItemData("ART002", "Imprimante laser Canon", ItemType.LOCBIE, "pièce",
+                        new BigDecimal("120000.00"), new BigDecimal("10"), "B", new BigDecimal("0")),
+                new ItemData("ART003", "Ramette papier A4", ItemType.LOCBIE, "ramette",
+                        new BigDecimal("3500.00"), new BigDecimal("200"), "B", new BigDecimal("0")),
+                new ItemData("ART004", "Prestation de service - Maintenance", ItemType.LOCSER, "heure",
+                        new BigDecimal("25000.00"), new BigDecimal("0"), "B", new BigDecimal("0")),
+                new ItemData("ART005", "Logiciel de gestion", ItemType.IMPBIE, "licence",
+                        new BigDecimal("800000.00"), new BigDecimal("5"), "B", new BigDecimal("0"))
         );
 
         for (ItemData data : items) {
@@ -518,12 +529,12 @@ public class TaxpayerOnboardingInitializer implements CommandLineRunner {
     }
 
     private void createItemIfNotExists(Taxpayer taxpayer, TaxGroup defaultTaxGroup, ItemData data) {
-        if (itemRepository.existsByItemCode(data.itemCode())) {
-            log.debug("Article '{}' existe déjà.", data.itemCode());
+        // Scope par contribuable : un même itemCode peut exister chez un autre contribuable
+        if (itemRepository.existsByTaxpayerIdAndItemCode(taxpayer.getId(), data.itemCode())) {
+            log.debug("Article '{}' existe déjà pour {}.", data.itemCode(), taxpayer.getTradeName());
             return;
         }
 
-        // Récupérer le groupe de taxe spécifié dans les données
         TaxGroup taxGroup = taxGroupRepository.findByLabel(data.taxGroupLabel())
                 .orElse(defaultTaxGroup);
 
@@ -540,9 +551,9 @@ public class TaxpayerOnboardingInitializer implements CommandLineRunner {
                 .build();
 
         item = itemRepository.save(item);
-        log.info("Article créé : {} - {} (stock initial: {})", item.getItemCode(), item.getDesignation(), item.getStockQuantity());
+        log.info("Article créé : {} - {} (stock initial: {})",
+                item.getItemCode(), item.getDesignation(), item.getStockQuantity());
 
-        // Créer un mouvement de stock initial pour tracer l'entrée en stock
         StockMovement initialMovement = StockMovement.builder()
                 .item(item)
                 .movementType(StockMovementType.ADJUST)
@@ -553,16 +564,160 @@ public class TaxpayerOnboardingInitializer implements CommandLineRunner {
                 .build();
 
         stockMovementRepository.save(initialMovement);
-        log.debug("Mouvement de stock initial créé pour l'article {} (quantité: {})", item.getItemCode(), data.stockQuantity());
+        log.debug("Mouvement de stock initial créé pour l'article {} (quantité: {})",
+                item.getItemCode(), data.stockQuantity());
+    }
+
+    // ==================== 10. FACTURE DE TEST (PENDING_SIGNATURE) ====================
+    // Crée une facture en attente de signature (PENDING_SIGNATURE), prête à être certifiée
+    // auprès du MCF. Deux lignes sont générées à partir des articles initialisés
+    // pour permettre à l'utilisateur de tester immédiatement la certification et la duplication.
+
+    private void initializeSeedInvoice(Taxpayer taxpayer) {
+        log.info("10. Initialisation d'une facture en attente de signature (PENDING_SIGNATURE)...");
+
+        int currentYear = LocalDateTime.now().getYear();
+
+        // Idempotence : ne pas recréer si déjà présente pour l'année courante
+        if (invoiceRepository.existsByInvoiceNumberAndYear(SEED_INVOICE_NUMBER, currentYear)) {
+            log.debug("Facture de test {} ({}) existe déjà.", SEED_INVOICE_NUMBER, currentYear);
+            return;
+        }
+
+        // --- Dépendances : PDV, Client, Groupe TVA, Groupe PSVB, Articles ---
+        PointOfSale pos = pointOfSaleRepository
+                .findByTaxpayerIdAndDeletedFalse(taxpayer.getId())
+                .stream().findFirst().orElse(null);
+        if (pos == null) {
+            log.warn("Aucun point de vente trouvé, facture de test ignorée.");
+            return;
+        }
+
+        List<Customer> customers = customerRepository.findByTaxpayerId(taxpayer.getId());
+        if (customers.isEmpty()) {
+            log.warn("Aucun client trouvé, facture de test ignorée.");
+            return;
+        }
+        Customer customer = customers.get(0);
+
+        TaxGroup defaultTaxGroup = taxGroupRepository.findByLabel("B").orElse(null);
+        if (defaultTaxGroup == null) {
+            log.warn("Groupe de taxe 'B' introuvable, facture de test ignorée.");
+            return;
+        }
+
+        // PSVB obligatoire sur l'Invoice (nullable = false sur psvbGroup)
+        WithholdingTaxGroup defaultPsvbGroup = withholdingTaxGroupRepository.findByLabel("A").orElse(null);
+        if (defaultPsvbGroup == null) {
+            log.warn("Groupe PSVB 'A' introuvable, facture de test ignorée.");
+            return;
+        }
+
+        List<Item> items = itemRepository.findByTaxpayerId(taxpayer.getId());
+        if (items.size() < 2) {
+            log.warn("Pas assez d'articles pour créer une facture de test ({} trouvés).", items.size());
+            return;
+        }
+
+        // --- Construction de la facture (statut PENDING_SIGNATURE) ---
+        Invoice invoice = Invoice.builder()
+                .invoiceNumber(SEED_INVOICE_NUMBER)
+                .year(currentYear)
+                .invoiceType(InvoiceType.FV)
+                .duplicate(false)
+                .issueDateTime(LocalDateTime.now())
+                .operatorName("SYSTEM")
+                .taxpayer(taxpayer)
+                .pointOfSale(pos)
+                .customer(customer)
+                .priceMode(PriceMode.HT)
+                .status(InvoiceStatus.PENDING_SIGNATURE)
+                .taxGroup(defaultTaxGroup)
+                .psvbGroup(defaultPsvbGroup)
+                .lines(new ArrayList<>())
+                .payments(new ArrayList<>())
+                .build();
+
+        // --- Création des 2 premières lignes ---
+        BigDecimal totalHT = BigDecimal.ZERO;
+        BigDecimal totalVAT = BigDecimal.ZERO;
+        BigDecimal totalTTC = BigDecimal.ZERO;
+
+        BigDecimal vatRate = defaultTaxGroup.getVatRate() != null
+                ? defaultTaxGroup.getVatRate()
+                : BigDecimal.ZERO;
+        BigDecimal hundred = new BigDecimal("100");
+
+        int lineNumber = 1;
+        for (Item item : items.subList(0, Math.min(2, items.size()))) {
+            BigDecimal qty = BigDecimal.ONE;
+            BigDecimal unitPriceHT = item.getUnitPriceHT() != null
+                    ? item.getUnitPriceHT()
+                    : BigDecimal.ZERO;
+            BigDecimal discount = BigDecimal.ZERO;
+            BigDecimal specificTax = BigDecimal.ZERO;
+
+            // Montants calculés conformément aux @PrePersist de InvoiceLine
+            BigDecimal lineAmountHT = qty.multiply(unitPriceHT)
+                    .subtract(discount)
+                    .setScale(4, RoundingMode.HALF_UP);
+
+            BigDecimal vatAmount = lineAmountHT
+                    .multiply(vatRate)
+                    .divide(hundred, 4, RoundingMode.HALF_UP);
+
+            BigDecimal lineAmountTTC = lineAmountHT
+                    .add(vatAmount)
+                    .add(specificTax)
+                    .setScale(4, RoundingMode.HALF_UP);
+
+            InvoiceLine line = InvoiceLine.builder()
+                    .lineNumber(lineNumber++)
+                    .itemCode(item.getItemCode())
+                    .itemDesignation(item.getDesignation())
+                    .itemType(item.getItemType())
+                    .quantity(qty)
+                    .unitPriceHT(unitPriceHT)
+                    .discountAmount(discount)
+                    .vatRate(vatRate)
+                    .vatAmount(vatAmount)
+                    .specificTax(specificTax)
+                    .lineAmountHT(lineAmountHT)
+                    .lineAmountTTC(lineAmountTTC)
+                    .item(item)
+                    .invoice(invoice)
+                    .build();
+
+            invoice.getLines().add(line);
+
+            totalHT = totalHT.add(lineAmountHT);
+            totalVAT = totalVAT.add(vatAmount);
+            totalTTC = totalTTC.add(lineAmountTTC);
+        }
+
+        invoice.setTotalHT(totalHT.setScale(4, RoundingMode.HALF_UP));
+        invoice.setTotalVAT(totalVAT.setScale(4, RoundingMode.HALF_UP));
+        invoice.setTotalTTC(totalTTC.setScale(4, RoundingMode.HALF_UP));
+        invoice.setTimbreQuittance(BigDecimal.ZERO);
+        invoice.setTotalAmountInWords("Montant en lettres non calculé pour une facture de test");
+
+        // --- Persistance (cascade ALL sur les lignes) ---
+        Invoice saved = invoiceRepository.save(invoice);
+        log.info("Facture de test '{}' créée (année {}, statut {}, {} ligne(s)) - Total HT: {} / TVA: {} / TTC: {} {}",
+                saved.getInvoiceNumber(),
+                saved.getYear(),
+                saved.getStatus(),
+                saved.getLines().size(),
+                saved.getTotalHT(),
+                saved.getTotalVAT(),
+                saved.getTotalTTC(),
+                DEFAULT_CURRENCY);
     }
 
     // ==================== RECORDS INTERNES ====================
 
     private record AdminConfig(String username, String email, String phone, String rawPassword,
                                String firstName, String lastName) {
-    }
-
-    private record TaxGroupData(String name, String label, String description, double rate) {
     }
 
     private record ItemData(String itemCode, String designation, ItemType itemType, String unitOfMeasure,

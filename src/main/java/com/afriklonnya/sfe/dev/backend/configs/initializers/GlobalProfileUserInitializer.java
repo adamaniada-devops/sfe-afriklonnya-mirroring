@@ -8,7 +8,6 @@ import com.afriklonnya.sfe.dev.backend.repositories.ProfileRepository;
 import com.afriklonnya.sfe.dev.backend.repositories.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.CommandLineRunner;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,10 +15,18 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.HashSet;
 import java.util.List;
 
+/**
+ * Initialise le profil global {@code SUPER_ADMIN_GLOBAL} (sans contribuable)
+ * ainsi que ses utilisateurs administrateurs globaux.
+ *
+ * <p><b>Important :</b> cette classe n'implémente <b>pas</b> {@link org.springframework.boot.CommandLineRunner}.
+ * Elle est invoquée <b>une seule fois</b> par {@link CustomDataInitializer} pour garantir
+ * un ordre d'initialisation maîtrisé et éviter une double exécution par Spring Boot.</p>
+ */
 @Component
 @RequiredArgsConstructor
 @Slf4j
-public class GlobalProfileUserInitializer implements CommandLineRunner {
+public class GlobalProfileUserInitializer {
 
     private final ProfileRepository profileRepository;
     private final PermissionRepository permissionRepository;
@@ -30,11 +37,22 @@ public class GlobalProfileUserInitializer implements CommandLineRunner {
 
     // Liste des utilisateurs globaux à créer (extensible)
     private static final List<AdminConfig> GLOBAL_ADMINS = List.of(
-            new AdminConfig("global_admin", "global.admin@sfe.bf", "+22600000001","ZZMXiWWuLxnsB1Jyrz0jLG2e10Dx84AJFCXWjVWriRPsByEZIU", "Global", "Administrator")
-            // new AdminConfig("global_admin_2", "global.admin2@sfe.bf", "+22600000002","0fR3oKDIoLgsnBY2hyLXcCAj7Gm1n2q7KkE6k2n3K1zkflzpKO", "Second", "Global Admin")
+            new AdminConfig(
+                    "global_admin",
+                    "global.admin@sfe.bf",
+                    "+22600000001",
+                    "ZZMXiWWuLxnsB1Jyrz0jLG2e10Dx84AJFCXWjVWriRPsByEZIU",
+                    "Global",
+                    "Administrator"
+            )
+            // new AdminConfig("global_admin_2", "global.admin2@sfe.bf", "+22600000002",
+            //         "0fR3oKDIoLgsnBY2hyLXcCAj7Gm1n2q7KkE6k2n3K1zkflzpKO", "Second", "Global Admin")
     );
 
-    @Override
+    /**
+     * Point d'entrée appelé par {@link CustomDataInitializer}.
+     * La signature reste compatible avec un appel type {@code run(args)}.
+     */
     @Transactional
     public void run(String... args) {
         log.info("=== Initialisation du profil global SUPER_ADMIN_GLOBAL et de ses utilisateurs ===");
@@ -127,7 +145,7 @@ public class GlobalProfileUserInitializer implements CommandLineRunner {
     /**
      * Structure de configuration d'un administrateur global.
      */
-    private record AdminConfig(String username, String email, String phone, String rawPassword, String firstName, String lastName) {
-        //
+    private record AdminConfig(String username, String email, String phone, String rawPassword,
+                               String firstName, String lastName) {
     }
 }

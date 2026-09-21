@@ -8,7 +8,6 @@ import org.springframework.boot.context.event.ApplicationFailedEvent;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.env.Environment;
-import org.springframework.data.jpa.repository.config.EnableJpaAuditing;
 import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
@@ -24,7 +23,6 @@ import java.util.Optional;
 @RequiredArgsConstructor
 @EnableScheduling
 @EnableAsync
-@EnableJpaAuditing
 public class Application {
 
     private static final String DEFAULT_CONTEXT_PATH = "/";
