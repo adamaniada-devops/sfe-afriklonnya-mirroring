@@ -13,7 +13,7 @@ public class CustomDataInitializer implements CommandLineRunner {
     private final PermissionInitializer permissionInitializer;
     private final TaxGroupInitializer taxGroupInitializer;
     private final WithholdingTaxGroupInitializer withholdingTaxGroupInitializer;
-    // private final GlobalProfileUserInitializer globalProfileUserInitializer;
+    private final GlobalProfileUserInitializer globalProfileUserInitializer;
     private final TaxpayerOnboardingInitializer taxpayerOnboardingInitializer;
 
     @Override
@@ -27,7 +27,7 @@ public class CustomDataInitializer implements CommandLineRunner {
         withholdingTaxGroupInitializer.run(args);   // Groupes PSVB (A, B, C, D)
 
         // 3. Profil global + utilisateur global (indépendant du contribuable)
-        // globalProfileUserInitializer.run(args);
+        globalProfileUserInitializer.run(args);
 
         // 4. Onboarding contribuable : dépend des permissions, TVA et PSVB
         //    (crée le contribuable, le profil SUPER_ADMIN_AFRIK_LONNYA_SA,

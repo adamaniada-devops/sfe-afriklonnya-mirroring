@@ -29,3 +29,6 @@ docker exec app-sfe-backend ls -la /app/app.jar
 
 # 5. Logs
 docker logs -f app-sfe-backend
+
+
+taskkill /F /IM java.exe

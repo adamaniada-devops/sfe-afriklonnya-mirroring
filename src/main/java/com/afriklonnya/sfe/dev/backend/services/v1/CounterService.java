@@ -23,6 +23,10 @@ public class CounterService {
     private final CounterRepository counterRepository;
     private final TaxpayerRepository taxpayerRepository;
 
+    // ═══════════════════════════════════════════════════════════════════
+    // COMPTEURS — incrément local (obsolète avec le nouveau flux MCF, mais conservé)
+    // ═══════════════════════════════════════════════════════════════════
+
     /**
      * Incrémente un compteur pour un contribuable donné.
      *
@@ -39,17 +43,13 @@ public class CounterService {
         counter.setValue(newValue);
         counterRepository.save(counter);
 
-        log.debug("Compteur {} incrémenté à {} pour le contribuable {}", 
+        log.debug("Compteur {} incrémenté à {} pour le contribuable {}",
                 counterType.getCode(), newValue, taxpayerId);
         return newValue;
     }
 
     /**
      * Récupère la valeur actuelle d'un compteur sans l'incrémenter.
-     *
-     * @param taxpayerId   ID du contribuable
-     * @param counterType  Type de compteur
-     * @return La valeur actuelle du compteur, ou 0 s'il n'existe pas
      */
     @Transactional(readOnly = true)
     public long getCounterValue(UUID taxpayerId, CounterType counterType) {
@@ -60,10 +60,6 @@ public class CounterService {
 
     /**
      * Récupère tous les compteurs d'un contribuable sous forme de Map.
-     * Utile pour construire la chaîne des compteurs.
-     *
-     * @param taxpayerId ID du contribuable
-     * @return Map<CounterType, Long>
      */
     @Transactional(readOnly = true)
     public Map<CounterType, Long> getAllCounters(UUID taxpayerId) {
@@ -79,11 +75,6 @@ public class CounterService {
     /**
      * Génère la chaîne des compteurs au format requis par les spécifications DGI :
      * (CPIT)/(FDOC)(ITL)
-     *
-     * @param taxpayerId        ID du contribuable
-     * @param invoiceCounterType Type de facture (FV, FT, FA, EV, ET, EA)
-     * @param totalTransactions  Valeur du compteur total des transactions (FDOC)
-     * @return Chaîne formatée ex: "42/157 FV" pour la 42ème facture de vente sur 157 transactions
      */
     public String formatCounters(UUID taxpayerId, CounterType invoiceCounterType, long totalTransactions) {
         long cpit = getCounterValue(taxpayerId, invoiceCounterType);
@@ -92,28 +83,69 @@ public class CounterService {
     }
 
     /**
-     * Méthode complète pour incrémenter les compteurs et retourner la chaîne formatée.
-     * Incrémente le compteur total des transactions et le compteur spécifique au type de facture.
+     * Méthode complète pour incrémenter les compteurs localement et retourner la chaîne formatée.
      *
-     * @param taxpayerId        ID du contribuable
-     * @param invoiceCounterType Type de facture (FV, FT, FA, EV, ET, EA)
-     * @return Chaîne des compteurs formatée
+     * ⚠️ NOTE : Avec le nouveau flux MCF (SECeF BF ST 1.1), c'est le MCF qui gère les compteurs.
+     * Cette méthode reste utile pour des cas hors-ligne ou pour la consultation locale.
      */
     @Transactional
     public String incrementAndFormatCounters(UUID taxpayerId, CounterType invoiceCounterType) {
-        // 1. Incrémenter le compteur total des transactions (FDOC)
         long totalTransactions = incrementCounter(taxpayerId, CounterType.TOTAL_TRANSACTIONS);
-
-        // 2. Incrémenter le compteur spécifique au type de facture (CPIT)
         long cpit = incrementCounter(taxpayerId, invoiceCounterType);
-
-        // 3. Formatage selon la spécification
         String itl = invoiceCounterType.getItl();
         String formatted = String.format("%d/%d %s", cpit, totalTransactions, itl);
-
         log.debug("Compteurs formatés pour {} : {}", invoiceCounterType.getCode(), formatted);
         return formatted;
     }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // NOUVEAU : SYNCHRONISATION AVEC LE MCF (SECeF BF ST 1.1)
+    // ═══════════════════════════════════════════════════════════════════
+
+    /**
+     * Synchronise les compteurs SFE avec les valeurs retournées par le MCF
+     * dans la réponse de la commande 38h (fin de facture).
+     *
+     * Le MCF retourne :
+     *  - FC : Compteur par type de facture (CPIT)
+     *  - TC : Compteur total de transactions (FDOC)
+     *  - FT : Type de facture (ITL)
+     *
+     * Cette méthode est appelée APRÈS une certification réussie pour aligner
+     * nos compteurs locaux avec ceux du MCF (qui fait foi réglementairement).
+     *
+     * @param taxpayerId         ID du contribuable
+     * @param invoiceCounterType Type de facture qui vient d'être certifiée (FV, FT, FA, EV, ET, EA)
+     * @param fcValue            Valeur FC (compteur par type) retournée par le MCF
+     * @param tcValue            Valeur TC (compteur total) retournée par le MCF
+     */
+    @Transactional
+    public void synchronizeWithMcf(UUID taxpayerId,
+                                   CounterType invoiceCounterType,
+                                   long fcValue,
+                                   long tcValue) {
+
+        // 1. Synchroniser le compteur spécifique au type de facture (CPIT)
+        Counter typeCounter = counterRepository
+                .findByTaxpayerIdAndCounterType(taxpayerId, invoiceCounterType)
+                .orElseGet(() -> createCounter(taxpayerId, invoiceCounterType));
+        typeCounter.setValue(fcValue);
+        counterRepository.save(typeCounter);
+
+        // 2. Synchroniser le compteur total des transactions (FDOC)
+        Counter totalCounter = counterRepository
+                .findByTaxpayerIdAndCounterType(taxpayerId, CounterType.TOTAL_TRANSACTIONS)
+                .orElseGet(() -> createCounter(taxpayerId, CounterType.TOTAL_TRANSACTIONS));
+        totalCounter.setValue(tcValue);
+        counterRepository.save(totalCounter);
+
+        log.info("✅ Compteurs SFE synchronisés avec le MCF : {}={} / TOTAL={}",
+                invoiceCounterType.getCode(), fcValue, tcValue);
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // HELPERS PRIVÉS
+    // ═══════════════════════════════════════════════════════════════════
 
     /**
      * Crée un nouveau compteur pour un contribuable avec une valeur initiale à 0.

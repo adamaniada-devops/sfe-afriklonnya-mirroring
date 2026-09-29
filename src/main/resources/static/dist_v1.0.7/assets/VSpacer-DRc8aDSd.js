@@ -1,0 +1,1 @@
+import{b as e}from"./forwardRefs-BKt7oQM2.js";var t=e(`v-spacer`,`div`,`VSpacer`);export{t};

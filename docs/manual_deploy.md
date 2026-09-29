@@ -9,6 +9,8 @@ ssh vps146-af-devops "ls -lh /var/www/sfe/afriklonnya-sfe-backend-1.0.0.jar"
 
 ## VPS
 ```bash
+ssh vps146-af-devops
+
 cd /var/www/sfe
 
 # Vérifs

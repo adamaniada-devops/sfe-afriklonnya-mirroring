@@ -145,7 +145,11 @@ public class PermissionInitializer {
             createPermission("SFE_LICENSE_UPDATE", "Mettre à jour une licence"),
             createPermission("SFE_LICENSE_REVOKE", "Révoquer une licence"),
             createPermission("SFE_LICENSE_DELETE", "Supprimer une licence"),
-            createPermission("SFE_LICENSE_BULK_DELETE", "Supprimer des licences en masse")
+            createPermission("SFE_LICENSE_BULK_DELETE", "Supprimer des licences en masse"),
+
+            // --- GESTION DES RAPPORTS ---
+            createPermission("SFE_REPORT_GENERATE", "Générer les rapports X, Z, A"),
+            createPermission("SFE_REPORT_VIEW", "Consulter les rapports")
         );
 
         saveIfAbsent(defaultPermissions);

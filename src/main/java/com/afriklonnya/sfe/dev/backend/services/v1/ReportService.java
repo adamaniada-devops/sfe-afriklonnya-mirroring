@@ -14,6 +14,7 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,33 +35,77 @@ public class ReportService {
     private final ElectronicJournalV1Service journalService;
     private final UserUtils userUtils;
 
+    /** Mapper local, dédié à la sérialisation JSON des contenus de rapport. */
     private final ObjectMapper jsonMapper = new ObjectMapper()
             .registerModule(new JavaTimeModule())
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
     // ===================== RAPPORT X =====================
 
+    /**
+     * Génère un rapport X.
+     *
+     * <p>Deux modes :</p>
+     * <ul>
+     *   <li><b>Quotidien</b> ({@code periodic = false}) : la période va du
+     *       dernier Z (inclus) jusqu'à maintenant. Les dates fournies dans
+     *       la requête sont ignorées.</li>
+     *   <li><b>Périodique</b> ({@code periodic = true}) : la période est
+     *       celle fournie dans la requête, validée et bornée.</li>
+     * </ul>
+     *
+     * <p>Le type du rapport persisté est {@code X_PERIODIC} ou
+     * {@code X_DAILY} selon le mode, ce qui permet de distinguer les deux
+     * dans l'historique et le journal électronique.</p>
+     *
+     * <p>Un rapport X ne clôture PAS la journée : plusieurs X peuvent
+     * coexister dans la même journée.</p>
+     */
     @Transactional
     public ReportResponse generateXReport(UUID taxpayerId, ReportGenerateRequest request) {
+        Objects.requireNonNull(request, "La requête de génération ne peut pas être nulle.");
+
         Taxpayer taxpayer = getTaxpayer(taxpayerId);
-        LocalDateTime start, end;
+        LocalDateTime start;
+        LocalDateTime end;
+        ReportType reportType;
+        String label;
 
         if (request.isPeriodic()) {
+            // ---- X périodique : période explicite, obligatoire et validée ----
+            if (request.getPeriodStart() == null || request.getPeriodEnd() == null) {
+                throw new IllegalArgumentException(
+                        "Les dates periodStart et periodEnd sont obligatoires "
+                                + "pour un rapport X périodique.");
+            }
             start = request.getPeriodStart();
             end = request.getPeriodEnd();
             validatePeriod(start, end);
+
+            reportType = ReportType.X_PERIODIC;
+            label = "X-Report périodique";
         } else {
-            // X quotidien : depuis dernier Z jusqu'à maintenant
+            // ---- X quotidien : depuis la fin du dernier Z jusqu'à maintenant ----
             Optional<Report> lastZ = reportRepository.findLastZReport(taxpayerId);
-            start = lastZ.map(Report::getGeneratedAt)
-                    .orElseGet(() -> LocalDateTime.now().withHour(0).withMinute(0).withSecond(0).withNano(0));
+            start = lastZ
+                    .map(Report::getPeriodEnd)
+                    .orElseGet(() -> LocalDateTime.now()
+                            .withHour(0).withMinute(0).withSecond(0).withNano(0));
             end = LocalDateTime.now();
+
+            reportType = ReportType.X_DAILY;
+            label = "X-Report quotidien";
         }
 
-        List<Invoice> invoices = invoiceRepository.findByTaxpayerIdAndIssueDateTimeBetweenAndDeletedFalse(taxpayerId, start, end);
+        List<Invoice> invoices = invoiceRepository
+                .findByTaxpayerIdAndIssueDateTimeBetweenAndDeletedFalse(taxpayerId, start, end);
+
         ReportXZContent content = buildXZContent(invoices, taxpayer);
-        Report report = saveReport(taxpayer, ReportType.X_DAILY, start, end, content, null, false);
-        journalize("GENERATE_X_REPORT", report, "X-Report généré");
+        Report report = saveReport(taxpayer, reportType, start, end, content, null, false);
+
+        journalize("GENERATE_X_REPORT", report,
+                label + " généré sur [" + start + " → " + end + "]");
+
         return toResponseDTO(report, content);
     }
 
@@ -69,21 +114,25 @@ public class ReportService {
     @Transactional
     public ReportResponse generateZReport(UUID taxpayerId) {
         Taxpayer taxpayer = getTaxpayer(taxpayerId);
-        LocalDateTime start = LocalDateTime.now().withHour(0).withMinute(0).withSecond(0).withNano(0);
+        LocalDateTime start = LocalDateTime.now()
+                .withHour(0).withMinute(0).withSecond(0).withNano(0);
         LocalDateTime end = LocalDateTime.now();
 
-        // Vérifier clôture unique
         if (reportRepository.existsByTaxpayerIdAndReportTypeAndGeneratedAtBetween(
                 taxpayerId, ReportType.Z, start, end)) {
             throw new IllegalStateException("Un Z-rapport a déjà été généré aujourd'hui.");
         }
 
-        List<Invoice> invoices = invoiceRepository.findByTaxpayerIdAndIssueDateTimeBetweenAndDeletedFalse(taxpayerId, start, end);
+        List<Invoice> invoices = invoiceRepository
+                .findByTaxpayerIdAndIssueDateTimeBetweenAndDeletedFalse(taxpayerId, start, end);
+
         ReportXZContent content = buildXZContent(invoices, taxpayer);
         Integer zSeq = getNextSequence(taxpayerId, "Z_SEQUENCE");
         Report report = saveReport(taxpayer, ReportType.Z, start, end, content, zSeq, true);
+
         updateSystemParam(taxpayerId, "LAST_Z_DATE", end);
         journalize("GENERATE_Z_REPORT", report, "Z-Report séquence " + zSeq);
+
         return toResponseDTO(report, content);
     }
 
@@ -92,7 +141,8 @@ public class ReportService {
     @Transactional
     public ReportResponse generateAReport(UUID taxpayerId) {
         Taxpayer taxpayer = getTaxpayer(taxpayerId);
-        LocalDateTime start = LocalDateTime.now().withHour(0).withMinute(0).withSecond(0).withNano(0);
+        LocalDateTime start = LocalDateTime.now()
+                .withHour(0).withMinute(0).withSecond(0).withNano(0);
         LocalDateTime end = LocalDateTime.now();
 
         if (reportRepository.existsByTaxpayerIdAndReportTypeAndGeneratedAtBetween(
@@ -100,21 +150,42 @@ public class ReportService {
             throw new IllegalStateException("Un A-rapport a déjà été généré aujourd'hui.");
         }
 
-        List<Invoice> invoices = invoiceRepository.findByTaxpayerIdAndIssueDateTimeBetweenAndDeletedFalse(taxpayerId, start, end);
+        List<Invoice> invoices = invoiceRepository
+                .findByTaxpayerIdAndIssueDateTimeBetweenAndDeletedFalse(taxpayerId, start, end);
+
         ReportAContent content = buildAContent(invoices, taxpayer);
         Integer aSeq = getNextSequence(taxpayerId, "A_SEQUENCE");
         Report report = saveReport(taxpayer, ReportType.A, start, end, content, aSeq, false);
+
         updateSystemParam(taxpayerId, "LAST_A_DATE", end);
         journalize("GENERATE_A_REPORT", report, "A-Report séquence " + aSeq);
+
         return toResponseDTO(report, content);
     }
 
     // ===================== CONSULTATION =====================
 
+    /**
+     * Récupère un rapport par son identifiant.
+     *
+     * <p>Vérifie que le rapport appartient bien au taxpayer de l'utilisateur
+     * connecté. Renvoie {@link AccessDeniedException} sinon, afin d'éviter
+     * qu'un utilisateur puisse lire les rapports d'une autre organisation
+     * en devinant un UUID.</p>
+     */
     @Transactional(readOnly = true)
     public ReportResponse getReportById(UUID reportId) {
         Report report = reportRepository.findById(reportId)
-                .orElseThrow(() -> new EntityNotFoundException("Rapport introuvable avec l'ID : " + reportId));
+                .orElseThrow(() -> new EntityNotFoundException(
+                        "Rapport introuvable avec l'ID : " + reportId));
+
+        UUID currentTaxpayerId = userUtils.getCurrentUserTaxpayerId();
+        if (currentTaxpayerId == null
+                || report.getTaxpayer() == null
+                || !currentTaxpayerId.equals(report.getTaxpayer().getId())) {
+            throw new AccessDeniedException(
+                    "Ce rapport n'appartient pas à votre organisation.");
+        }
 
         Object content = deserializeContent(report);
         return toResponseDTO(report, content);
@@ -124,15 +195,36 @@ public class ReportService {
 
     private Taxpayer getTaxpayer(UUID id) {
         return taxpayerRepository.findById(id)
-                .orElseThrow(() -> new EntityNotFoundException("Contribuable introuvable avec l'ID : " + id));
+                .orElseThrow(() -> new EntityNotFoundException(
+                        "Contribuable introuvable avec l'ID : " + id));
     }
 
+    /**
+     * Valide une période fournie pour un rapport X périodique.
+     *
+     * <ul>
+     *   <li>start &le; end ;</li>
+     *   <li>start et end ne peuvent être dans le futur ;</li>
+     *   <li>la période ne peut excéder 1 an.</li>
+     * </ul>
+     */
     private void validatePeriod(LocalDateTime start, LocalDateTime end) {
         if (start == null || end == null || start.isAfter(end)) {
-            throw new IllegalArgumentException("La période est invalide.");
+            throw new IllegalArgumentException(
+                    "La période est invalide : start doit être antérieur ou égal à end.");
         }
-        if (start.isAfter(LocalDateTime.now())) {
-            throw new IllegalArgumentException("La date de début ne peut être dans le futur.");
+        LocalDateTime now = LocalDateTime.now();
+        if (start.isAfter(now)) {
+            throw new IllegalArgumentException(
+                    "La date de début ne peut pas être dans le futur.");
+        }
+        if (end.isAfter(now)) {
+            throw new IllegalArgumentException(
+                    "La date de fin ne peut pas être dans le futur.");
+        }
+        if (start.plusYears(1).isBefore(end)) {
+            throw new IllegalArgumentException(
+                    "La période du rapport X ne peut pas excéder 1 an.");
         }
     }
 
@@ -144,7 +236,6 @@ public class ReportService {
         BigDecimal totalAmount = BigDecimal.ZERO;
         BigDecimal totalTaxable = BigDecimal.ZERO;
         BigDecimal totalTax = BigDecimal.ZERO;
-        // Utilisation d'AtomicReference pour permettre la mutation dans la lambda
         AtomicReference<BigDecimal> discountsRef = new AtomicReference<>(BigDecimal.ZERO);
         BigDecimal adjustments = BigDecimal.ZERO;
         long incomplete = 0;
@@ -158,7 +249,6 @@ public class ReportService {
             totalTaxable = totalTaxable.add(ht);
             totalTax = totalTax.add(vat);
 
-            // Par type de facture
             String type = inv.getInvoiceType().getCode();
             ReportXZContent.InvoiceTypeSummary typeSum = byType.computeIfAbsent(type,
                     k -> ReportXZContent.InvoiceTypeSummary.builder()
@@ -172,7 +262,6 @@ public class ReportService {
 
             countByType.merge(type, 1L, Long::sum);
 
-            // Par mode de paiement
             if (inv.getPayments() != null) {
                 inv.getPayments().forEach(p -> {
                     String mode = p.getPaymentMode().name();
@@ -180,15 +269,13 @@ public class ReportService {
                 });
             }
 
-            // Réductions et groupes de taxation (via les lignes)
             if (inv.getLines() != null) {
                 inv.getLines().forEach(line -> {
-                    // Accumulation des remises (discounts)
-                    if (line.getDiscountAmount() != null && line.getDiscountAmount().compareTo(BigDecimal.ZERO) > 0) {
+                    if (line.getDiscountAmount() != null
+                            && line.getDiscountAmount().compareTo(BigDecimal.ZERO) > 0) {
                         discountsRef.updateAndGet(current -> current.add(line.getDiscountAmount()));
                     }
 
-                    // Regrouper par groupe de taxation
                     TaxGroup tg = (line.getItem() != null && line.getItem().getDefaultTaxGroup() != null)
                             ? line.getItem().getDefaultTaxGroup()
                             : inv.getTaxGroup();
@@ -211,15 +298,13 @@ public class ReportService {
                 });
             }
 
-            // Ventes incomplètes
-            if (inv.getStatus() != null && 
-                !inv.getStatus().name().equals("CERTIFIED") && 
-                !inv.getStatus().name().equals("SYNCHRONIZED")) {
+            if (inv.getStatus() != null
+                    && !inv.getStatus().name().equals("CERTIFIED")
+                    && !inv.getStatus().name().equals("SYNCHRONIZED")) {
                 incomplete++;
             }
         }
 
-        // Récupération de la valeur finale des réductions
         BigDecimal totalDiscounts = discountsRef.get();
 
         return ReportXZContent.builder()
@@ -243,7 +328,8 @@ public class ReportService {
         Map<String, ReportAContent.ALine> lineMap = new HashMap<>();
 
         for (Invoice inv : invoices) {
-            boolean isAvoir = inv.getInvoiceType() == InvoiceType.FA || inv.getInvoiceType() == InvoiceType.EA;
+            boolean isAvoir = inv.getInvoiceType() == InvoiceType.FA
+                    || inv.getInvoiceType() == InvoiceType.EA;
             for (InvoiceLine line : inv.getLines()) {
                 if (line.getItem() == null) continue;
                 Item item = line.getItem();
@@ -254,13 +340,13 @@ public class ReportService {
                                 .itemCode(item.getItemCode())
                                 .itemDesignation(item.getDesignation())
                                 .unitPriceHT(item.getUnitPriceHT())
-                                .taxRate(item.getDefaultTaxGroup() != null 
-                                        ? item.getDefaultTaxGroup().getVatRate() 
+                                .taxRate(item.getDefaultTaxGroup() != null
+                                        ? item.getDefaultTaxGroup().getVatRate()
                                         : BigDecimal.ZERO)
                                 .quantitySold(BigDecimal.ZERO)
                                 .quantityReturned(BigDecimal.ZERO)
-                                .stockQuantity(item.getStockQuantity() != null 
-                                        ? item.getStockQuantity() 
+                                .stockQuantity(item.getStockQuantity() != null
+                                        ? item.getStockQuantity()
                                         : BigDecimal.ZERO)
                                 .build());
 
@@ -269,9 +355,8 @@ public class ReportService {
                 } else {
                     aLine.setQuantitySold(aLine.getQuantitySold().add(line.getQuantity()));
                 }
-                // Mettre à jour le stock (dernière valeur)
-                aLine.setStockQuantity(item.getStockQuantity() != null 
-                        ? item.getStockQuantity() 
+                aLine.setStockQuantity(item.getStockQuantity() != null
+                        ? item.getStockQuantity()
                         : BigDecimal.ZERO);
             }
         }
@@ -284,7 +369,8 @@ public class ReportService {
                 .build();
     }
 
-    private Report saveReport(Taxpayer taxpayer, ReportType type, LocalDateTime start, LocalDateTime end,
+    private Report saveReport(Taxpayer taxpayer, ReportType type,
+                              LocalDateTime start, LocalDateTime end,
                               Object content, Integer sequence, boolean dailyClosed) {
         try {
             String json = jsonMapper.writeValueAsString(content);
@@ -312,13 +398,15 @@ public class ReportService {
                 return jsonMapper.readValue(report.getContent(), ReportXZContent.class);
             }
         } catch (JsonProcessingException e) {
-            log.error("Erreur de désérialisation du rapport {} : {}", report.getId(), e.getMessage());
+            log.error("Erreur de désérialisation du rapport {} : {}",
+                    report.getId(), e.getMessage());
             return report.getContent();
         }
     }
 
     private Integer getNextSequence(UUID taxpayerId, String key) {
-        SystemParameter param = systemParameterRepository.findByTaxpayerIdAndKey(taxpayerId, key)
+        SystemParameter param = systemParameterRepository
+                .findByTaxpayerIdAndKey(taxpayerId, key)
                 .orElseGet(() -> SystemParameter.builder()
                         .taxpayer(getTaxpayer(taxpayerId))
                         .key(key)
@@ -331,7 +419,8 @@ public class ReportService {
     }
 
     private void updateSystemParam(UUID taxpayerId, String key, LocalDateTime date) {
-        SystemParameter param = systemParameterRepository.findByTaxpayerIdAndKey(taxpayerId, key)
+        SystemParameter param = systemParameterRepository
+                .findByTaxpayerIdAndKey(taxpayerId, key)
                 .orElseGet(() -> SystemParameter.builder()
                         .taxpayer(getTaxpayer(taxpayerId))
                         .key(key)
@@ -349,7 +438,8 @@ public class ReportService {
                 .snapshot(Map.of(
                         "reportId", report.getId().toString(),
                         "type", report.getReportType().name(),
-                        "sequence", report.getSequenceNumber(),
+                        "sequence", report.getSequenceNumber() != null
+                                ? report.getSequenceNumber() : 0,
                         "info", info
                 ))
                 .additionalInfo(info)

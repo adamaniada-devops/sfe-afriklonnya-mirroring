@@ -82,22 +82,6 @@ public class InvoiceV1Controller {
         return ResponseEntity.ok(response);
     }
 
-    @DeleteMapping("/{id}")
-    @Operation(summary = "Supprimer une facture par ID")
-    @PreAuthorize("hasAuthority('SFE_INVOICE_DELETE')")
-    public ResponseEntity<Void> deleteInvoice(@PathVariable UUID id) {
-        invoiceService.deleteInvoice(id);
-        return ResponseEntity.noContent().build();
-    }
-
-    @DeleteMapping("/bulk")
-    @Operation(summary = "Supprimer plusieurs factures par ID (en masse)")
-    @PreAuthorize("hasAuthority('SFE_INVOICE_BULK_DELETE')")
-    public ResponseEntity<Void> deleteInvoicesInBulk(@RequestBody List<UUID> ids) {
-        invoiceService.deleteInvoicesInBulk(ids);
-        return ResponseEntity.noContent().build();
-    }
-
     // ==================== NOUVEAUX ENDPOINTS ====================
 
     @PostMapping("/{id}/certify")
@@ -118,7 +102,6 @@ public class InvoiceV1Controller {
 
     @GetMapping("/{id}/pdf")
     @Operation(summary = "Télécharger le PDF d’une facture certifiée ou dupliquée")
-    @PreAuthorize("hasAuthority('SFE_INVOICE_VIEW')")
     public ResponseEntity<byte[]> downloadInvoicePdf(@PathVariable UUID id) throws Exception {
         // 1. Récupération du DTO mappé
         InvoiceDataDTO invoiceData = invoicePdfMapperService.buildInvoiceData(id);

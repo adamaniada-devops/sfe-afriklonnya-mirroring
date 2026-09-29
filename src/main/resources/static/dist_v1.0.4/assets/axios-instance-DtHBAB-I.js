@@ -1,1 +1,0 @@
-import{t as e}from"./axios-BHgIPwKV.js";var t=e.create({baseURL:``,timeout:2e4}),n=localStorage.getItem(`token`);n&&(t.defaults.headers.common.Authorization=`Bearer ${n}`),t.interceptors.response.use(e=>e,e=>{let t=e?.response,n=t?.data||{message:e.message};return console.error(`API error`,{url:e?.config?.url,status:t?.status,payload:n}),Promise.reject(e)});export{t};

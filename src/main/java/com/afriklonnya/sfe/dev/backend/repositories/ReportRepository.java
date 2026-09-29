@@ -16,15 +16,90 @@ import java.util.UUID;
 @Repository
 public interface ReportRepository extends JpaRepository<Report, UUID>, JpaSpecificationExecutor<Report> {
 
-    @Query("SELECT r FROM Report r WHERE r.taxpayer.id = :taxpayerId AND r.reportType = 'Z' ORDER BY r.generatedAt DESC")
-    Optional<Report> findLastZReport(@Param("taxpayerId") UUID taxpayerId);
+        // =====================================================================
+        // RECHERCHE DU DERNIER Z
+        // =====================================================================
 
-    @Query("SELECT r FROM Report r WHERE r.taxpayer.id = :taxpayerId AND r.reportType = 'A' ORDER BY r.generatedAt DESC")
-    Optional<Report> findLastAReport(@Param("taxpayerId") UUID taxpayerId);
+        /**
+         * Dernier Z en date, quel qu'il soit (y compris celui du jour courant).
+         *
+         * <p>Utilisé en interne ou pour de la consultation, mais <b>pas</b> pour
+         * calculer le début d'un X quotidien : il faut utiliser
+         * {@link #findLastZReportBefore(UUID, LocalDateTime)} dans ce cas.</p>
+         */
+        @Query("""
+                SELECT r FROM Report r
+                WHERE r.taxpayer.id = :taxpayerId
+                AND r.reportType = :reportType
+                ORDER BY r.periodEnd DESC, r.generatedAt DESC
+                """)
+        Optional<Report> findLastReportByType(@Param("taxpayerId") UUID taxpayerId,
+                                                @Param("reportType") ReportType reportType);
 
-    List<Report> findByTaxpayerIdAndReportTypeAndGeneratedAtBetweenOrderByGeneratedAtAsc(
-            UUID taxpayerId, ReportType reportType, LocalDateTime start, LocalDateTime end);
+        /**
+         * Dernier Z dont la période couverte se termine <b>strictement avant</b>
+         * {@code before}.
+         *
+         * <p>C'est la méthode à utiliser pour calculer le début d'un X quotidien :
+         * on veut le dernier Z qui a effectivement clôturé une journée
+         * <i>antérieure</i> à la journée en cours, pour ne pas repartir d'un Z
+         * partiel généré aujourd'hui.</p>
+         *
+         * @param taxpayerId identifiant du contribuable
+         * @param before     borne haute exclusive (typiquement début du jour courant)
+         */
+        @Query("""
+                SELECT r FROM Report r
+                WHERE r.taxpayer.id = :taxpayerId
+                AND r.reportType = com.afriklonnya.sfe.dev.backend.enums.ReportType.Z
+                AND r.periodEnd < :before
+                ORDER BY r.periodEnd DESC
+                """)
+        Optional<Report> findLastZReportBefore(@Param("taxpayerId") UUID taxpayerId,
+                                                @Param("before") LocalDateTime before);
 
-    boolean existsByTaxpayerIdAndReportTypeAndGeneratedAtBetween(
-            UUID taxpayerId, ReportType reportType, LocalDateTime start, LocalDateTime end);
+        /**
+         * Raccourci rétro-compatible : dernier Z, toutes périodes confondues.
+         *
+         * @deprecated préférer {@link #findLastZReportBefore(UUID, LocalDateTime)}
+         *             pour les calculs de période. Conservé pour compatibilité.
+         */
+        @Deprecated
+        default Optional<Report> findLastZReport(UUID taxpayerId) {
+                return findLastReportByType(taxpayerId, ReportType.Z);
+        }
+
+        // =====================================================================
+        // RECHERCHE DU DERNIER A
+        // =====================================================================
+
+        /**
+         * Dernier A en date, toutes périodes confondues.
+         */
+        @Query("""
+                SELECT r FROM Report r
+                WHERE r.taxpayer.id = :taxpayerId
+                AND r.reportType = com.afriklonnya.sfe.dev.backend.enums.ReportType.A
+                ORDER BY r.periodEnd DESC, r.generatedAt DESC
+                """)
+        Optional<Report> findLastAReport(@Param("taxpayerId") UUID taxpayerId);
+
+        // =====================================================================
+        // REQUÊTES PAR PÉRIODE
+        // =====================================================================
+
+        List<Report> findByTaxpayerIdAndReportTypeAndGeneratedAtBetweenOrderByGeneratedAtAsc(
+                UUID taxpayerId, ReportType reportType, LocalDateTime start, LocalDateTime end);
+
+        boolean existsByTaxpayerIdAndReportTypeAndGeneratedAtBetween(
+                UUID taxpayerId, ReportType reportType, LocalDateTime start, LocalDateTime end);
+
+        // =====================================================================
+        // COMPTAGE ET FILTRAGE PAR TYPE (utile pour stats / pagination)
+        // =====================================================================
+
+        List<Report> findByTaxpayerIdAndReportTypeOrderByGeneratedAtDesc(
+                UUID taxpayerId, ReportType reportType);
+
+        long countByTaxpayerIdAndReportType(UUID taxpayerId, ReportType reportType);
 }

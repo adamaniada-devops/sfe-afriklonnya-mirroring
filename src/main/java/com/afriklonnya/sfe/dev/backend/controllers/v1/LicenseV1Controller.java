@@ -37,8 +37,6 @@ public class LicenseV1Controller {
         return new ResponseEntity<>(response, HttpStatus.CREATED);
     }
 
-    // ... (toutes les autres méthodes restent inchangées)
-
     @GetMapping
     @Operation(summary = "Lister les licences (paginé)")
     @PreAuthorize("hasAuthority('SFE_LICENSE_VIEW')")
@@ -61,22 +59,6 @@ public class LicenseV1Controller {
     @PreAuthorize("hasAuthority('SFE_LICENSE_VIEW')")
     public ResponseEntity<LicenseResponseDTO> getLicenseById(@PathVariable UUID id) {
         LicenseResponseDTO response = licenseService.getLicenseById(id);
-        return ResponseEntity.ok(response);
-    }
-
-    @PutMapping("/{id}/revoke")
-    @Operation(summary = "Révoquer une licence")
-    @PreAuthorize("hasAuthority('SFE_LICENSE_REVOKE')")
-    public ResponseEntity<Void> revokeLicense(@PathVariable UUID id) {
-        licenseService.revokeLicense(id);
-        return ResponseEntity.noContent().build();
-    }
-
-    @PutMapping
-    @Operation(summary = "Mettre à jour le statut de révocation")
-    @PreAuthorize("hasAuthority('SFE_LICENSE_UPDATE')")
-    public ResponseEntity<LicenseResponseDTO> updateLicense(@Valid @RequestBody LicenseUpdateDTO updateDTO) {
-        LicenseResponseDTO response = licenseService.updateLicense(updateDTO);
         return ResponseEntity.ok(response);
     }
 

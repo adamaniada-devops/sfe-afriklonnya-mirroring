@@ -43,13 +43,8 @@ public class PublicConfig {
 
         // --- 2. GET ONLY ---
         add("/v*/files/*", HttpMethod.GET);
-        add("/v*/roles", HttpMethod.GET);
-        add("/v*/bonuses", HttpMethod.GET);
-        add("/v*/countries", HttpMethod.GET);
-        add("/v*/countries/currencies", HttpMethod.GET);
-        add("/v*/promotions", HttpMethod.GET);
-        add("/v*/sports", HttpMethod.GET);
-        add("/v*/update-check-results/latest", HttpMethod.GET);
+        // PDF facture public
+        add("/v*/invoices/*/pdf", HttpMethod.GET);
 
         // --- 3. WEBSOCKETS & SIGNALING ---
         add("/v*/ws-notifications/**", null);

@@ -1,8 +1,6 @@
 package com.afriklonnya.sfe.dev.backend.utils;
 
 import com.afriklonnya.sfe.dev.backend.configs.securities.CustomUserDetailsService.UserPrincipal;
-import com.afriklonnya.sfe.dev.backend.entities.Profile;
-import com.afriklonnya.sfe.dev.backend.entities.Taxpayer;
 import com.afriklonnya.sfe.dev.backend.entities.User;
 import com.afriklonnya.sfe.dev.backend.repositories.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -69,7 +67,7 @@ public class UserUtils {
         if (userId == null) {
             return null;
         }
-        
+
         return userRepository.findById(userId)
                 .map(user -> {
                     String firstName = user.getFirstName();
@@ -96,7 +94,7 @@ public class UserUtils {
         if (userId == null) {
             return null;
         }
-        
+
         return userRepository.findById(userId)
                 .map(User::getFirstName)
                 .orElse(null);
@@ -110,7 +108,7 @@ public class UserUtils {
         if (userId == null) {
             return null;
         }
-        
+
         return userRepository.findById(userId)
                 .map(User::getLastName)
                 .map(String::toUpperCase)
@@ -118,24 +116,25 @@ public class UserUtils {
     }
 
     /**
-     * Récupère l'ID du Taxpayer associé à l'utilisateur courant
+     * Récupère l'ID du Taxpayer associé à l'utilisateur courant.
+     *
+     * ⚠ CORRECTION : on ne charge plus User → Profile → Taxpayer via des
+     * proxies LAZY. On exécute une requête scalaire qui ramène directement
+     * l'UUID du taxpayer. Aucun proxy Hibernate n'est créé, donc aucune
+     * LazyInitializationException possible même hors transaction.
+     *
+     * @return l'UUID du taxpayer, ou null si l'utilisateur n'en a pas.
      */
     public UUID getCurrentUserTaxpayerId() {
         UUID userId = getCurrentUserId();
         if (userId == null) {
             return null;
         }
-        
-        return userRepository.findById(userId)
-                .map(User::getProfile)
-                .map(Profile::getTaxpayer)
-                .map(Taxpayer::getId)
-                .orElse(null);
+        return userRepository.findTaxpayerIdByUserId(userId).orElse(null);
     }
 
     /**
      * Récupère l'adresse IP de la requête courante.
-     * Doit être définie avant par un filtre/intercepteur via setCurrentIp().
      */
     public String getCurrentUserIp() {
         return currentIpHolder.get();

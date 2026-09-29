@@ -1,6 +1,5 @@
 package com.afriklonnya.sfe.dev.backend.dtos;
 
-import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -18,19 +17,35 @@ public class ReportDTO {
 
     // ===================== REQUÊTE DE GÉNÉRATION =====================
 
+    /**
+     * Requête de génération d'un rapport X.
+     *
+     * <p>Le rapport X peut être :</p>
+     * <ul>
+     *   <li><b>quotidien</b> ({@code periodic = false}) : les champs
+     *       {@code periodStart} et {@code periodEnd} sont <b>ignorés</b>,
+     *       la période est calculée automatiquement depuis le dernier Z
+     *       jusqu'à maintenant.</li>
+     *   <li><b>périodique</b> ({@code periodic = true}) : les champs
+     *       {@code periodStart} et {@code periodEnd} sont
+     *       <b>obligatoires</b> et validés par le service.</li>
+     * </ul>
+     *
+     * <p>La validation conditionnelle est volontairement faite côté service
+     * ({@code ReportService.generateXReport}) et non via {@code @NotNull},
+     * pour ne pas casser le cas du X quotidien qui n'envoie aucune date.</p>
+     */
     @Getter
     @Setter
     @NoArgsConstructor
     @AllArgsConstructor
     @Builder
     public static class ReportGenerateRequest {
-        @NotNull(message = "La date de début est obligatoire")
         private LocalDateTime periodStart;
-
-        @NotNull(message = "La date de fin est obligatoire")
         private LocalDateTime periodEnd;
 
-        private boolean periodic; // true = X périodique, false = X quotidien (depuis dernier Z)
+        /** true = X périodique, false = X quotidien (depuis dernier Z). */
+        private boolean periodic;
     }
 
     // ===================== RÉPONSE =====================

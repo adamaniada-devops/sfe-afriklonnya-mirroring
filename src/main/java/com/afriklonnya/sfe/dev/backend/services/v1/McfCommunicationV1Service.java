@@ -1,250 +1,427 @@
 package com.afriklonnya.sfe.dev.backend.services.v1;
 
 import com.afriklonnya.sfe.dev.backend.dtos.mcfconfig.McfConfigResponseDTO;
+import com.afriklonnya.sfe.dev.backend.services.v1.mcf.McfFrame;
+import com.afriklonnya.sfe.dev.backend.services.v1.mcf.McfFrame.McfProtocolException;
+import com.afriklonnya.sfe.dev.backend.services.v1.mcf.McfFrame.ParsedResponse;
 import com.fazecast.jSerialComm.SerialPort;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fazecast.jSerialComm.SerialPortDataListener;
+import com.fazecast.jSerialComm.SerialPortEvent;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
-import java.nio.charset.StandardCharsets;
-import java.time.LocalDate;
-import java.time.format.DateTimeFormatter;
-import java.util.Objects;
+import java.util.Arrays;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+/**
+ * Service de communication bas niveau avec le MCF.
+ *
+ * <p><b>Concurrence</b> : un bus série ne peut traiter qu'une transaction à la fois.
+ * Toute la séquence {@code ensurePortIsOpen → write → read → retry} est protégée
+ * par un verrou unique ({@link #busLock}) pour empêcher les collisions entre
+ * threads (keep-alive, endpoints HTTP, scheduler quotidien, etc.).</p>
+ *
+ * <p><b>Reconnexion automatique</b> : le port est invalidé dès qu'une déconnexion
+ * physique est détectée (listener jSerialComm ou absence du device dans
+ * {@code getCommPorts()}), et rouvert automatiquement au prochain appel.</p>
+ */
 @Service
+@RequiredArgsConstructor
+@Slf4j
 public class McfCommunicationV1Service {
 
-    private static final Logger log = LoggerFactory.getLogger(McfCommunicationV1Service.class);
     private final McfConfigV1Service mcfConfigService;
-    private final ObjectMapper objectMapper = new ObjectMapper();
-    private SerialPort serialPort;
-    private McfConfigResponseDTO currentConfig;
 
-    // Codes des commandes MCF
-    public static final byte CMD_CERTIFY_INVOICE = 0x10;
-    public static final byte CMD_REPORT_X = 0x21;
-    public static final byte CMD_REPORT_Z = 0x22;
-    public static final byte CMD_REPORT_A = 0x23;
-    public static final byte CMD_STATUS_INFO = 0x01;
+    private volatile SerialPort serialPort;
+    private volatile McfConfigResponseDTO currentConfig;
 
-    public McfCommunicationV1Service(McfConfigV1Service mcfConfigService) {
-        this.mcfConfigService = Objects.requireNonNull(mcfConfigService);
-    }
+    /**
+     * Verrou unique protégeant TOUT le cycle de vie du bus :
+     * ouverture/fermeture du port ET transactions write/read.
+     * Garantit qu'une seule trame circule à la fois.
+     */
+    private final Object busLock = new Object();
+
+    /** Flag d'invalidation — évite le flood de logs et les races listener/appelant. */
+    private final AtomicBoolean portInvalidated = new AtomicBoolean(false);
+
+    /** Compteur SEQ thread-safe (0x30 → 0xFF). */
+    private int seqCounter = 0x30;
+
+    // ─── Timeouts ───
+    private static final long RESPONSE_MAX_WAIT_MS = 30000;
+    private static final long FIRST_BYTE_WAIT_MS   = 300;
+    private static final long FRAME_FILL_WAIT_MS   = 500;
+    private static final long TX_SETTLE_MS         = 100;
+    private static final long NAK_RETRY_DELAY_MS   = 150;
+    /** Délai laissé au firmware MCF pour se stabiliser après (re)branchement USB. */
+    private static final long POST_OPEN_WARMUP_MS  = 500;
+    /** Délai minimal entre deux commandes consécutives (laisse le MCF respirer). */
+    private static final long INTER_COMMAND_MS     = 100;
+
+    /** Timestamp de la dernière commande émise (pour espacer les trames). */
+    private long lastCommandEndTime = 0L;
 
     @PostConstruct
     public void init() {
-        log.info("Service de communication MCF prêt. Connexion établie à la demande.");
+        log.info("Service de communication MCF prêt (protocole SECeF v1.1).");
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // GESTION DU PORT SÉRIE — avec détection de disparition physique
+    // ═══════════════════════════════════════════════════════════════════════
+
+    /**
+     * ⚠️ DOIT être appelé en tenant {@link #busLock}.
+     */
+    private void ensurePortIsOpen() {
+        // ─── 1. Vérifier que le port en cache est toujours valide ───
+        if (serialPort != null) {
+            boolean stillPresent = isPortStillPresent(serialPort);
+            if (portInvalidated.get() || !serialPort.isOpen() || !stillPresent) {
+                log.warn("Port {} invalide (invalidated={}, isOpen={}, present={}) → fermeture.",
+                        safePortName(serialPort),
+                        portInvalidated.get(),
+                        serialPort.isOpen(),
+                        stillPresent);
+                closeQuietly();
+                portInvalidated.set(false);
+            } else {
+                return;
+            }
+        }
+
+        // ─── 2. Ouvrir un nouveau port ───
+        McfConfigResponseDTO config = mcfConfigService.getCurrentUserConfigOrFirstLine();
+        if (config == null) throw new IllegalStateException("Aucune config MCF disponible.");
+        currentConfig = config;
+
+        String resolvedPortName = resolvePortName(config.getSerialPortName());
+
+        SerialPort newPort = SerialPort.getCommPort(resolvedPortName);
+        newPort.setBaudRate(config.getSerialBaudRate() != null ? config.getSerialBaudRate() : 115200);
+        newPort.setNumDataBits(8);
+        newPort.setNumStopBits(1);
+        newPort.setParity(SerialPort.NO_PARITY);
+        newPort.setComPortTimeouts(SerialPort.TIMEOUT_READ_BLOCKING, 1000, 0);
+
+        if (!newPort.openPort()) {
+            throw new IllegalStateException("Impossible d'ouvrir " + resolvedPortName);
+        }
+
+        // ─── 3. Warm-up : laisser le firmware se stabiliser ───
+        try {
+            Thread.sleep(POST_OPEN_WARMUP_MS);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+        }
+
+        // ─── 4. Purger les octets parasites éventuels ───
+        try {
+            int garbage = newPort.bytesAvailable();
+            if (garbage > 0) {
+                byte[] trash = new byte[garbage];
+                newPort.readBytes(trash, garbage);
+                log.debug("🧹 {} octet(s) résiduel(s) purgé(s) après ouverture", garbage);
+            }
+        } catch (Exception e) {
+            log.debug("Purge buffer post-ouverture échouée : {}", e.getMessage());
+        }
+
+        // ─── 5. Écouter la déconnexion physique (avec guard anti-flood) ───
+        newPort.addDataListener(new SerialPortDataListener() {
+            @Override
+            public int getListeningEvents() {
+                return SerialPort.LISTENING_EVENT_PORT_DISCONNECTED;
+            }
+
+            @Override
+            public void serialEvent(SerialPortEvent event) {
+                if (event.getEventType() == SerialPort.LISTENING_EVENT_PORT_DISCONNECTED) {
+                    if (portInvalidated.compareAndSet(false, true)) {
+                        log.warn("🔌 Déconnexion physique détectée sur {} — invalidation du port.",
+                                resolvedPortName);
+                    }
+                }
+            }
+        });
+
+        serialPort = newPort;
+        lastCommandEndTime = 0L;   // reset délai inter-commandes
+        log.info("✅ Port {} ouvert ({} 8N1)", resolvedPortName, newPort.getBaudRate());
+    }
+
+    private boolean isPortStillPresent(SerialPort port) {
+        try {
+            String name = port.getSystemPortName();
+            return Arrays.stream(SerialPort.getCommPorts())
+                    .anyMatch(p -> p.getSystemPortName().equals(name));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private String resolvePortName(String configuredName) {
+        SerialPort[] available = SerialPort.getCommPorts();
+        if (available.length == 0) {
+            throw new IllegalStateException("Aucun port série détecté. MCF débranché ?");
+        }
+
+        Optional<SerialPort> exact = Arrays.stream(available)
+                .filter(p -> p.getSystemPortName().equals(configuredName))
+                .findFirst();
+        if (exact.isPresent()) return exact.get().getSystemPortName();
+
+        String firstAvailable = available[0].getSystemPortName();
+        log.warn("⚠️ Port configuré '{}' introuvable. Basculement sur '{}'. Ports disponibles : {}",
+                configuredName,
+                firstAvailable,
+                Arrays.stream(available).map(SerialPort::getSystemPortName).toList());
+        return firstAvailable;
+    }
+
+    private String safePortName(SerialPort port) {
+        try { return port.getSystemPortName(); } catch (Exception e) { return "?"; }
+    }
+
+    private void closeQuietly() {
+        if (serialPort != null) {
+            try {
+                if (serialPort.isOpen()) serialPort.closePort();
+            } catch (Exception e) {
+                log.debug("Erreur fermeture port : {}", e.getMessage());
+            } finally {
+                serialPort = null;
+            }
+        }
     }
 
     /**
-     * Récupère la configuration MCF de l'utilisateur courant.
-     * Si les paramètres ont changé, ferme l'ancienne connexion.
+     * ⚠️ DOIT être appelé en tenant {@link #busLock}.
      */
-    private McfConfigResponseDTO getAndCheckCurrentConfig() {
-        McfConfigResponseDTO config = mcfConfigService.getCurrentUserConfigOrFirstLine();
-        if (config == null) {
-            throw new IllegalStateException("Aucune configuration MCF trouvée pour l'utilisateur connecté.");
-        }
-        if (currentConfig != null && !currentConfig.equals(config)) {
-            log.info("Configuration MCF modifiée, reconnexion nécessaire.");
-            closePort();
-            currentConfig = null;
-        }
-        currentConfig = config;
-        return config;
+    private void invalidatePort(String reason) {
+        log.warn("Invalidation du port ({}). Il sera rouvert au prochain appel.", reason);
+        closeQuietly();
+        portInvalidated.set(false);
     }
 
-    private synchronized void initSerialPort(McfConfigResponseDTO config) {
-        if (serialPort != null && serialPort.isOpen()) {
-            return;
-        }
+    // ═══════════════════════════════════════════════════════════════════════
+    // ENVOI D'UNE COMMANDE — SÉRIALISÉ VIA busLock
+    // ═══════════════════════════════════════════════════════════════════════
 
-        String mode = config.getMode();
-        if ("serial".equalsIgnoreCase(mode)) {
-            String portName = config.getSerialPortName();
-            Integer baudRate = config.getSerialBaudRate();
-            Integer dataBits = config.getSerialDataBits();
-            Integer stopBits = config.getSerialStopBits();
-            String parity = config.getSerialParity();
+    /**
+     * Envoie une commande au MCF et retourne la réponse parsée.
+     *
+     * <p><b>Thread-safe</b> : toute la séquence (ouverture port, écriture,
+     * lecture, retry) est protégée par {@link #busLock}. Deux threads ne
+     * peuvent JAMAIS écrire en même temps sur le bus.</p>
+     */
+    public ParsedResponse sendCommand(byte cmd, String data) throws Exception {
+        synchronized (busLock) {
+            // ─── Espacement inter-commandes (laisse le MCF respirer) ───
+            applyInterCommandDelay();
 
-            if (portName == null || baudRate == null) {
-                throw new IllegalStateException("Configuration série incomplète : portName et baudRate requis.");
+            ensurePortIsOpen();
+
+            int seq = getNextSeq();
+            byte[] txFrame = McfFrame.buildCommand(seq, cmd, data);
+
+            int maxRetries = 3;
+            for (int attempt = 1; attempt <= maxRetries; attempt++) {
+                try {
+                    log.info("📤 [SEQ=0x{}] CMD=0x{} DATA='{}'",
+                            String.format("%02X", seq),
+                            String.format("%02X", cmd),
+                            truncate(data, 60));
+                    log.debug("   TX HEX: {}", bytesToHex(txFrame, txFrame.length));
+
+                    if (serialPort == null || !serialPort.isOpen()) {
+                        throw new McfProtocolException("Port fermé avant écriture");
+                    }
+                    serialPort.writeBytes(txFrame, txFrame.length);
+                    Thread.sleep(TX_SETTLE_MS);
+
+                    ParsedResponse response = readResponse();
+
+                    if (response.isNak()) {
+                        log.warn("   ⚠️ NAK seul (tentative {}/{}). Renvoi...", attempt, maxRetries);
+                        Thread.sleep(NAK_RETRY_DELAY_MS);
+                        continue;
+                    }
+
+                    log.info("✅ [SEQ=0x{}] CMD=0x{} → DATA='{}'",
+                            String.format("%02X", response.getSeq()),
+                            String.format("%02X", response.getCmd()),
+                            truncate(response.getData(), 100));
+                    log.info("   STA = 0x{} → {}",
+                            String.format("%012X", response.getSta()),
+                            response.decodeSta());
+
+                    lastCommandEndTime = System.currentTimeMillis();
+                    return response;
+
+                } catch (McfProtocolException e) {
+                    log.warn("   ⚠️ Erreur lecture (tentative {}/{}) : {}",
+                            attempt, maxRetries, e.getMessage());
+                    invalidatePort("erreur lecture : " + e.getMessage());
+                    ensurePortIsOpen();
+                    if (attempt < maxRetries) {
+                        Thread.sleep(NAK_RETRY_DELAY_MS);
+                        continue;
+                    }
+                    throw e;
+
+                } catch (Exception e) {
+                    log.warn("   ⚠️ Erreur I/O (tentative {}/{}) : {}",
+                            attempt, maxRetries, e.getMessage());
+                    invalidatePort("erreur I/O : " + e.getMessage());
+                    ensurePortIsOpen();
+                    if (attempt < maxRetries) {
+                        Thread.sleep(NAK_RETRY_DELAY_MS);
+                        continue;
+                    }
+                    throw e;
+                }
             }
+            throw new McfProtocolException("Échec après " + maxRetries + " tentatives pour CMD=0x"
+                    + String.format("%02X", cmd));
+        }
+    }
 
-            serialPort = SerialPort.getCommPort(portName);
-            serialPort.setBaudRate(baudRate);
-            serialPort.setNumDataBits(dataBits != null ? dataBits : 8);
-            serialPort.setNumStopBits(stopBits != null ? stopBits : 1);
-
-            int parityMode;
-            if ("even".equalsIgnoreCase(parity)) parityMode = SerialPort.EVEN_PARITY;
-            else if ("odd".equalsIgnoreCase(parity)) parityMode = SerialPort.ODD_PARITY;
-            else if ("mark".equalsIgnoreCase(parity)) parityMode = SerialPort.MARK_PARITY;
-            else if ("space".equalsIgnoreCase(parity)) parityMode = SerialPort.SPACE_PARITY;
-            else parityMode = SerialPort.NO_PARITY;
-            serialPort.setParity(parityMode);
-
-            serialPort.setComPortTimeouts(SerialPort.TIMEOUT_READ_BLOCKING, 3000, 0);
-
-            if (serialPort.openPort()) {
-                log.info("Connexion série établie sur {}", portName);
-            } else {
-                throw new IllegalStateException("Impossible d'ouvrir le port série MCF : " + portName);
+    /**
+     * Respecte un délai minimal entre deux commandes consécutives.
+     * ⚠️ DOIT être appelé en tenant {@link #busLock}.
+     */
+    private void applyInterCommandDelay() {
+        if (lastCommandEndTime == 0L) return;
+        long elapsed = System.currentTimeMillis() - lastCommandEndTime;
+        long remaining = INTER_COMMAND_MS - elapsed;
+        if (remaining > 0) {
+            try {
+                Thread.sleep(remaining);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
             }
-        } else if ("network".equalsIgnoreCase(mode)) {
-            throw new UnsupportedOperationException("Mode réseau non encore implémenté.");
-        } else {
-            throw new IllegalStateException("Mode de connexion invalide : " + mode);
         }
     }
 
-    private void closePort() {
-        if (serialPort != null && serialPort.isOpen()) {
-            serialPort.closePort();
-            log.info("Port série MCF fermé.");
-        }
-        serialPort = null;
-    }
+    // ═══════════════════════════════════════════════════════════════════════
+    // LECTURE D'UNE RÉPONSE
+    // ═══════════════════════════════════════════════════════════════════════
 
-    private void ensurePortIsOpen() {
-        McfConfigResponseDTO config = getAndCheckCurrentConfig();
-        if (serialPort == null || !serialPort.isOpen()) {
-            initSerialPort(config);
-        }
-    }
+    /**
+     * ⚠️ DOIT être appelé en tenant {@link #busLock}.
+     */
+    private ParsedResponse readResponse() throws Exception {
+        long start = System.currentTimeMillis();
 
-    // ------------------- Encapsulation des trames binaires -------------------
-    private byte[] wrapInBinaryFrame(String payloadStr, byte commandType) {
-        byte[] payloadBytes = payloadStr.getBytes(StandardCharsets.UTF_8);
-        int len = payloadBytes.length;
-        if (len > 0xFFFF) {
-            throw new IllegalArgumentException("Payload trop grande (max 65535)");
+        // ─── Attendre le premier octet ───
+        while (true) {
+            if (serialPort == null || !serialPort.isOpen()) {
+                throw new McfProtocolException("Port fermé pendant la lecture");
+            }
+            int avail = serialPort.bytesAvailable();
+            if (avail > 0) break;
+            if (System.currentTimeMillis() - start > RESPONSE_MAX_WAIT_MS) {
+                throw new McfProtocolException(
+                        "Timeout : aucun octet reçu après " + RESPONSE_MAX_WAIT_MS + "ms");
+            }
+            Thread.sleep(10);
         }
-        byte[] frame = new byte[1 + 1 + 2 + len + 1 + 1];
-        frame[0] = 0x02; // STX
-        frame[1] = commandType;
-        frame[2] = (byte) ((len >> 8) & 0xFF);
-        frame[3] = (byte) (len & 0xFF);
-        System.arraycopy(payloadBytes, 0, frame, 4, len);
-        byte lrc = commandType;
-        for (int i = 0; i < len; i++) {
-            lrc ^= payloadBytes[i];
-        }
-        frame[4 + len] = lrc;
-        frame[4 + len + 1] = 0x03; // ETX
-        return frame;
-    }
 
-    private String readAndUnwrapBinaryFrame() throws Exception {
-        byte[] header = new byte[4];
-        readBytesWithAndVerify(header, 4);
-        if (header[0] != 0x02) {
-            throw new IllegalStateException("STX manquant");
-        }
-        byte cmd = header[1];
-        int length = ((header[2] & 0xFF) << 8) | (header[3] & 0xFF);
-        byte[] rest = new byte[length + 2];
-        readBytesWithAndVerify(rest, length + 2);
-        if (rest[length + 1] != 0x03) {
-            throw new IllegalStateException("ETX manquant");
-        }
-        byte lrcCalculated = cmd;
-        for (int i = 0; i < length; i++) {
-            lrcCalculated ^= rest[i];
-        }
-        byte lrcReceived = rest[length];
-        if (lrcCalculated != lrcReceived) {
-            throw new SecurityException("Erreur LRC (checksum)");
-        }
-        return new String(rest, 0, length, StandardCharsets.UTF_8);
-    }
+        Thread.sleep(FIRST_BYTE_WAIT_MS);
 
-    private void readBytesWithAndVerify(byte[] buffer, int bytesToRead) throws Exception {
+        byte[] accumulated = new byte[512];
         int totalRead = 0;
-        int attempts = 0;
-        while (totalRead < bytesToRead && attempts < 10) {
-            int read = serialPort.readBytes(buffer, bytesToRead - totalRead, totalRead);
-            if (read > 0) {
-                totalRead += read;
+        long lastDataTime = System.currentTimeMillis();
+
+        while (System.currentTimeMillis() - lastDataTime < FRAME_FILL_WAIT_MS) {
+            if (serialPort == null || !serialPort.isOpen()) {
+                throw new McfProtocolException("Port fermé pendant la lecture");
+            }
+            int avail = serialPort.bytesAvailable();
+            if (avail > 0) {
+                byte[] chunk = new byte[Math.min(avail, accumulated.length - totalRead)];
+                int read = serialPort.readBytes(chunk, chunk.length);
+                if (read > 0) {
+                    System.arraycopy(chunk, 0, accumulated, totalRead, read);
+                    totalRead += read;
+                    lastDataTime = System.currentTimeMillis();
+                    if (accumulated[totalRead - 1] == McfFrame.ETX) break;
+                }
             } else {
-                attempts++;
-                Thread.sleep(50);
+                Thread.sleep(20);
             }
         }
-        if (totalRead != bytesToRead) {
-            throw new IllegalStateException("Timeout lecture série");
-        }
+
+        if (totalRead == 0) throw new McfProtocolException("Aucun octet lu");
+
+        byte[] response = new byte[totalRead];
+        System.arraycopy(accumulated, 0, response, 0, totalRead);
+
+        log.debug("📥 Trame reçue ({} octets) : {}", totalRead, bytesToHex(response, totalRead));
+        return McfFrame.parseResponse(response);
     }
 
-    // ------------------- Méthodes publiques -------------------
-    public synchronized String sendInvoiceToMcf(String invoiceJson) {
-        ensurePortIsOpen();
-        try {
-            byte[] txFrame = wrapInBinaryFrame(invoiceJson, CMD_CERTIFY_INVOICE);
-            serialPort.writeBytes(txFrame, txFrame.length);
-            String response = readAndUnwrapBinaryFrame();
-            validateMcfSecurityElements(response);
-            return response;
-        } catch (Exception e) {
-            log.error("Erreur certification : {}", e.getMessage());
-            throw new RuntimeException("Erreur communication MCF", e);
-        }
+    // ═══════════════════════════════════════════════════════════════════════
+    // HELPERS
+    // ═══════════════════════════════════════════════════════════════════════
+
+    /**
+     * ⚠️ DOIT être appelé en tenant {@link #busLock} (via sendCommand).
+     */
+    private int getNextSeq() {
+        if (seqCounter > 0xFF) seqCounter = 0x30;
+        return seqCounter++;
     }
 
-    public synchronized String executeMcfReport(String reportType) {
-        ensurePortIsOpen();
-        try {
-            byte cmdCode;
-            switch (reportType.toUpperCase()) {
-                case "X": cmdCode = CMD_REPORT_X; break;
-                case "Z": cmdCode = CMD_REPORT_Z; break;
-                case "A": cmdCode = CMD_REPORT_A; break;
-                case "STATUS_INFO": cmdCode = CMD_STATUS_INFO; break;
-                default: throw new IllegalArgumentException("Type de rapport inconnu : " + reportType);
-            }
-            byte[] txFrame = wrapInBinaryFrame("{}", cmdCode);
-            serialPort.writeBytes(txFrame, txFrame.length);
-            return readAndUnwrapBinaryFrame();
-        } catch (Exception e) {
-            throw new RuntimeException("Erreur exécution rapport MCF", e);
-        }
+    private String truncate(String s, int max) {
+        if (s == null) return "";
+        return s.length() <= max ? s : s.substring(0, max) + "...";
     }
 
-    public LocalDate getLastRemoteAuditDate() throws Exception {
-        String statusData = executeMcfReport("STATUS_INFO");
-        JsonNode root = objectMapper.readTree(statusData);
-        String dateStr = root.path("compteurs").path("date_dernier_audit_distance").asText();
-        return LocalDate.parse(dateStr, DateTimeFormatter.ISO_LOCAL_DATE);
+    private String bytesToHex(byte[] bytes, int length) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < length; i++) {
+            sb.append(String.format("%02X ", bytes[i]));
+        }
+        return sb.toString().trim();
     }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // COMMANDES PUBLIQUES
+    // ═══════════════════════════════════════════════════════════════════════
+
+    public ParsedResponse etatMcf()                     throws Exception { return sendCommand((byte) 0xC1, ""); }
+    public ParsedResponse etatConnexion()               throws Exception { return sendCommand((byte) 0xC2, ""); }
+    public ParsedResponse infoContribuable(String o)    throws Exception { return sendCommand((byte) 0x2B, o); }
+    public ParsedResponse infoClient(String d)          throws Exception { return sendCommand((byte) 0xC3, d); }
+    public ParsedResponse debutFacture(String d)        throws Exception { return sendCommand((byte) 0xC0, d); }
+    public ParsedResponse ajouterArticle(String d)      throws Exception { return sendCommand((byte) 0x31, d); }
+    public ParsedResponse sousTotal()                   throws Exception { return sendCommand((byte) 0x33, ""); }
+    public ParsedResponse paiements(String d)           throws Exception { return sendCommand((byte) 0x35, d); }
+    public ParsedResponse infoSupplementaires(String d) throws Exception { return sendCommand((byte) 0x36, d); }
+    public ParsedResponse finFacture(String d)          throws Exception { return sendCommand((byte) 0x38, d); }
 
     public boolean isMcfConnected() {
         try {
-            ensurePortIsOpen();
-            String status = executeMcfReport("STATUS_INFO");
-            return status != null && !status.isEmpty();
+            ParsedResponse r = etatMcf();
+            return r != null && r.isOk();
         } catch (Exception e) {
             log.warn("MCF non joignable : {}", e.getMessage());
             return false;
         }
     }
 
-    private void validateMcfSecurityElements(String responseJson) throws Exception {
-        JsonNode root = objectMapper.readTree(responseJson);
-        if (!root.has("code_secef") || !root.has("signature") || !root.has("qr_code") || !root.has("compteurs")) {
-            throw new IllegalStateException("Éléments de sécurité manquants dans la réponse MCF");
-        }
-        String qrContent = root.get("qr_code").asText();
-        if (!qrContent.startsWith("BFSECEF;")) {
-            throw new IllegalArgumentException("QR code invalide (norme §2.30)");
-        }
-    }
-
     @PreDestroy
     public void close() {
-        closePort();
+        synchronized (busLock) {
+            closeQuietly();
+            log.info("Port MCF fermé.");
+        }
     }
 }

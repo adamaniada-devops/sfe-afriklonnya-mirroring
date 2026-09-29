@@ -22,9 +22,6 @@ import java.time.LocalDate;
 @SuperBuilder
 public class LicenseEntity extends IdentifiableEntity {
 
-    // @Column(name = "license_key", nullable = false, unique = true, length = 2000)
-    // private String licenseKey;
-
     @Column(name = "license_key", nullable = false, unique = true, columnDefinition = "TEXT")
     private String licenseKey;
 
@@ -37,10 +34,6 @@ public class LicenseEntity extends IdentifiableEntity {
     @Builder.Default
     @Column(name = "max_users", nullable = false)
     private int maxUsers = 1;
-
-    @Builder.Default
-    @Column(name = "revoked", nullable = false)
-    private boolean revoked = false;
 
     @Column(name = "taxpayer_ifu", nullable = false, length = 50)
     private String taxpayerIfu;

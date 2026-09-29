@@ -1,1 +1,0 @@
-import{t as e}from"./axios-BHgIPwKV.js";var t=(t=e)=>({refreshToken:(e,n)=>t.post(`/v1/auth/refresh`,e,n),logout:e=>t.post(`/v1/auth/logout`,void 0,e),login:(e,n)=>t.post(`/v1/auth/login`,e,n),activateLicense:(e,n)=>t.post(`/v1/auth/activate-license`,e,n)});export{t};

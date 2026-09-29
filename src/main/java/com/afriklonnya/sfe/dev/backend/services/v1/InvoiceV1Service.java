@@ -497,35 +497,7 @@ public class InvoiceV1Service {
         return mapToResponseDTO(invoiceToReturn);
     }
 
-    // ==================== DELETE ====================
-
-    @Transactional
-    public void deleteInvoice(UUID id) {
-        Invoice invoice = findInvoiceById(id);
-
-        // 1. Annuler l'impact stock de toutes les lignes de la facture
-        revertStockImpact(invoice);
-
-        // 2. Suppression logique de la facture
-        invoice.setDeleted(true);
-        invoiceRepository.save(invoice);
-    }
-
-    @Transactional
-    public void deleteInvoicesInBulk(List<UUID> ids) {
-        if (ids == null || ids.isEmpty()) return;
-
-        // 1. Récupérer toutes les factures
-        List<Invoice> invoices = invoiceRepository.findAllById(ids);
-
-        // 2. Annuler l'impact stock de chaque facture
-        for (Invoice invoice : invoices) {
-            revertStockImpact(invoice);
-        }
-
-        // 3. Suppression logique en masse
-        invoiceRepository.softDeleteAllById(ids);
-    }
+    // ==================== DELETE Pas de suppression de invoices ====================
 
     // ==================== HELPERS ====================
 

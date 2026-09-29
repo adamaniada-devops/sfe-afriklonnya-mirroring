@@ -27,23 +27,38 @@ public interface UserRepository extends JpaRepository<User, UUID>, JpaSpecificat
 
     /**
      * Vérifie si un utilisateur existe avec au moins un de ces identifiants.
-     * Utile pour les contraintes d'unicité combinées.
      */
     boolean existsByUsernameOrEmailOrPhone(String username, String email, String phone);
 
     /**
-     * NOUVELLE MÉTHODE : Recherche un utilisateur par n'importe quel identifiant
-     * (username OU email OU phone)
-     * 
-     * Très utile pour le login, forgot password, etc.
+     * Recherche un utilisateur par n'importe quel identifiant (username OU email OU phone)
      */
     @Query("""
-            SELECT u FROM User u 
+            SELECT u FROM User u
             WHERE (u.username = :identifier AND u.username IS NOT NULL)
                 OR (u.email = :identifier AND u.email IS NOT NULL)
                 OR (u.phone = :identifier AND u.phone IS NOT NULL)
             """)
     Optional<User> findByIdentifier(@Param("identifier") String identifier);
+
+    /**
+     * Récupère directement l'ID du Taxpayer rattaché à un utilisateur,
+     * sans passer par les proxies LAZY de Profile / Taxpayer.
+     *
+     * LEFT JOIN volontaire : renvoie un Optional vide si l'utilisateur n'a
+     * pas de profil, ou si son profil est "global" (sans taxpayer).
+     *
+     * ➜ Corrige définitivement la LazyInitializationException de
+     *   UserUtils.getCurrentUserTaxpayerId() appelée hors transaction.
+     */
+    @Query("""
+            SELECT t.id
+            FROM User u
+            LEFT JOIN u.profile p
+            LEFT JOIN p.taxpayer t
+            WHERE u.id = :userId
+            """)
+    Optional<UUID> findTaxpayerIdByUserId(@Param("userId") UUID userId);
 
     @Modifying
     @Transactional
