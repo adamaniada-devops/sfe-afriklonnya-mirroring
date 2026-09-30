@@ -6,7 +6,6 @@ import jakarta.persistence.criteria.CriteriaBuilder;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.jpa.domain.Specification;
 import com.afriklonnya.sfe.dev.backend.entities.McfConfig;
-import com.afriklonnya.sfe.dev.backend.entities.Taxpayer;
 
 import java.util.ArrayList;
 import java.util.List;

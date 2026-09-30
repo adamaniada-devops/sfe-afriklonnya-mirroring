@@ -41,10 +41,41 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID>, JpaSpec
          */
         List<Invoice> findByPointOfSaleId(UUID pointOfSaleId);
 
+        /**
+         * @deprecated Conservé pour compatibilité. Préférer
+         *             {@link #findLastInvoiceNumberByPrefixAndYear(String, Integer)}
+         *             qui n'est pas affecté par {@code @Where(is_deleted = false)}.
+         */
+        @Deprecated
         Optional<Invoice> findTopByInvoiceTypeAndYearOrderByInvoiceNumberDesc(InvoiceType type, Integer year);
 
         @Query(value = "SELECT pg_advisory_xact_lock(hashtext(:lockKey))", nativeQuery = true)
         Long lockInvoiceNumber(@Param("lockKey") String lockKey);
+
+        /**
+         * ⭐ Retourne le DERNIER numéro de facture pour un préfixe + année donnés,
+         * SANS filtrer par {@code @Where(is_deleted = false)}.
+         * <p>
+         * Indispensable pour la génération de numéros : la contrainte UNIQUE
+         * {@code (invoice_number, year)} s'applique à TOUTES les lignes de la table,
+         * y compris celles logiquement supprimées. On doit donc compter sur la
+         * même base que la contrainte.
+         * <p>
+         * Le filtrage par préfixe ({@code FV-2026-%}) garantit qu'on reste sur la
+         * même séquence (type + année) sans dépendre du mapping enum.
+         *
+         * @param prefix Préfixe complet, ex: {@code "FV-2026-"}
+         * @param year   Année (pour rester aligné sur la contrainte composite)
+         * @return le dernier numéro, ou {@link Optional#empty()} si aucun
+         */
+        @Query(value = "SELECT invoice_number FROM sfe_invoices " +
+                       "WHERE invoice_number LIKE CONCAT(:prefix, '%') " +
+                       "AND year = :year " +
+                       "ORDER BY invoice_number DESC " +
+                       "LIMIT 1",
+               nativeQuery = true)
+        Optional<String> findLastInvoiceNumberByPrefixAndYear(@Param("prefix") String prefix,
+                                                              @Param("year") Integer year);
 
         /**
          * Suppression logique en masse.
@@ -81,11 +112,6 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID>, JpaSpec
          * Récupère toutes les factures d'un contribuable sur une période donnée,
          * excluant celles supprimées logiquement.
          * Utilisée pour les rapports X, Z et A.
-         *
-         * @param taxpayerId ID du contribuable
-         * @param start      Date de début (inclus)
-         * @param end        Date de fin (inclus)
-         * @return Liste des factures de la période
          */
         @Query("SELECT i FROM Invoice i WHERE i.taxpayer.id = :taxpayerId AND i.issueDateTime BETWEEN :start AND :end AND i.deleted = false")
         List<Invoice> findByTaxpayerIdAndIssueDateTimeBetweenAndDeletedFalse(
@@ -96,12 +122,6 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID>, JpaSpec
         /**
          * Compte le nombre de factures d'un contribuable sur une période donnée,
          * excluant celles supprimées logiquement.
-         * Utile pour vérifier l'existence de données avant de générer un rapport.
-         *
-         * @param taxpayerId ID du contribuable
-         * @param start      Date de début (inclus)
-         * @param end        Date de fin (inclus)
-         * @return Nombre de factures
          */
         @Query("SELECT COUNT(i) FROM Invoice i WHERE i.taxpayer.id = :taxpayerId AND i.issueDateTime BETWEEN :start AND :end AND i.deleted = false")
         long countByTaxpayerIdAndIssueDateTimeBetweenAndDeletedFalse(
@@ -112,12 +132,6 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID>, JpaSpec
         /**
          * Récupère les factures d'un contribuable sur une période donnée, triées par date,
          * excluant celles supprimées logiquement.
-         * Utilisée pour l'export ou l'affichage chronologique.
-         *
-         * @param taxpayerId ID du contribuable
-         * @param start      Date de début (inclus)
-         * @param end        Date de fin (inclus)
-         * @return Liste des factures triées par date d'émission croissante
          */
         @Query("SELECT i FROM Invoice i WHERE i.taxpayer.id = :taxpayerId AND i.issueDateTime BETWEEN :start AND :end AND i.deleted = false ORDER BY i.issueDateTime ASC")
         List<Invoice> findByTaxpayerIdAndIssueDateTimeBetweenOrderByIssueDateTimeAsc(
@@ -128,13 +142,6 @@ public interface InvoiceRepository extends JpaRepository<Invoice, UUID>, JpaSpec
         /**
          * Récupère les factures d'un type donné pour un contribuable sur une période,
          * excluant celles supprimées logiquement.
-         * Utile pour les rapports détaillés par type de facture.
-         *
-         * @param taxpayerId   ID du contribuable
-         * @param invoiceType  Type de facture (FV, FA, etc.)
-         * @param start        Date de début (inclus)
-         * @param end          Date de fin (inclus)
-         * @return Liste des factures du type spécifié
          */
         @Query("SELECT i FROM Invoice i WHERE i.taxpayer.id = :taxpayerId AND i.invoiceType = :invoiceType AND i.issueDateTime BETWEEN :start AND :end AND i.deleted = false")
         List<Invoice> findByTaxpayerIdAndInvoiceTypeAndIssueDateTimeBetweenAndDeletedFalse(

@@ -32,6 +32,10 @@ public class McfConfigV1Controller {
 
     private final McfConfigV1Service mcfConfigService;
 
+    // ---------------------------------------------------------------------
+    // CREATE (admin / classique)
+    // ---------------------------------------------------------------------
+
     @PostMapping
     @Operation(summary = "Créer une configuration MCF")
     @PreAuthorize("hasAuthority('SFE_MCF_CONFIG_CREATE')")
@@ -39,6 +43,23 @@ public class McfConfigV1Controller {
         McfConfigResponseDTO response = mcfConfigService.createConfig(createDTO);
         return new ResponseEntity<>(response, HttpStatus.CREATED);
     }
+
+    // ---------------------------------------------------------------------
+    // CREATE OR UPDATE par taxpayer de l'utilisateur connecté (upsert)
+    // ---------------------------------------------------------------------
+
+    @PostMapping("/me")
+    @Operation(summary = "Créer ou mettre à jour la configuration MCF du taxpayer de l'utilisateur connecté")
+    @PreAuthorize("hasAuthority('SFE_MCF_CONFIG_CREATE') or hasAuthority('SFE_MCF_CONFIG_UPDATE')")
+    public ResponseEntity<McfConfigResponseDTO> createOrUpdateCurrentUserConfig(
+            @Valid @RequestBody McfConfigCreateDTO dto) {
+        McfConfigResponseDTO response = mcfConfigService.createOrUpdateCurrentUserConfig(dto);
+        return ResponseEntity.ok(response);
+    }
+
+    // ---------------------------------------------------------------------
+    // READ
+    // ---------------------------------------------------------------------
 
     @GetMapping
     @Operation(summary = "Lister toutes les configurations MCF (paginé)")
@@ -69,6 +90,14 @@ public class McfConfigV1Controller {
         return ResponseEntity.ok(response);
     }
 
+    @GetMapping("/me")
+    @Operation(summary = "Récupère la configuration MCF du taxpayer de l'utilisateur connecté")
+    @PreAuthorize("hasAuthority('SFE_MCF_CONFIG_VIEW')")
+    public ResponseEntity<McfConfigResponseDTO> getCurrentUserConfig() {
+        McfConfigResponseDTO response = mcfConfigService.getCurrentUserConfig();
+        return ResponseEntity.ok(response);
+    }
+
     @GetMapping("/{id}")
     @Operation(summary = "Récupérer une configuration MCF par ID")
     @PreAuthorize("hasAuthority('SFE_MCF_CONFIG_VIEW')")
@@ -85,6 +114,10 @@ public class McfConfigV1Controller {
         return ResponseEntity.ok(response);
     }
 
+    // ---------------------------------------------------------------------
+    // UPDATE (par ID + optimistic lock)
+    // ---------------------------------------------------------------------
+
     @PutMapping
     @Operation(summary = "Mettre à jour une configuration MCF")
     @PreAuthorize("hasAuthority('SFE_MCF_CONFIG_UPDATE')")
@@ -92,6 +125,10 @@ public class McfConfigV1Controller {
         McfConfigResponseDTO response = mcfConfigService.updateConfig(updateDTO);
         return ResponseEntity.ok(response);
     }
+
+    // ---------------------------------------------------------------------
+    // DELETE
+    // ---------------------------------------------------------------------
 
     @DeleteMapping("/{id}")
     @Operation(summary = "Supprimer une configuration MCF par ID")

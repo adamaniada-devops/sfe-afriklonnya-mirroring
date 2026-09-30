@@ -21,6 +21,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.apache.catalina.connector.ClientAbortException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.InvalidDataAccessApiUsageException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
@@ -307,7 +308,22 @@ public class GlobalExceptionHandler {
                 }
 
                 // ─────────────────────────────────────────────────────────────────────────────
-                // 6. Montants / totaux incohérents → 422
+                // 6. ⭐ Montants non calculés avant sauvegarde (callback @PrePersist) → 422
+                //     Levé par InvoiceLine.validate()
+                // ─────────────────────────────────────────────────────────────────────────────
+                if (lower.contains("montants doivent être calculés")
+                        || lower.contains("montants doivent etre calcules")
+                        || lower.contains("appelez invoicecalculationservice")
+                        || (lower.contains("montant") && lower.contains("calcul") && lower.contains("avant"))) {
+                        return new BusinessErrorInfo(
+                                HttpStatus.UNPROCESSABLE_ENTITY,
+                                "Montants non calculés",
+                                "Les montants de la facture doivent être calculés par InvoiceCalculationService "
+                                        + "avant toute sauvegarde. Veuillez relancer le calcul des totaux puis réessayer.");
+                }
+
+                // ─────────────────────────────────────────────────────────────────────────────
+                // 7. Montants / totaux incohérents → 422
                 // ─────────────────────────────────────────────────────────────────────────────
                 if (lower.contains("montant") && (lower.contains("négatif") || lower.contains("invalide"))) {
                         return new BusinessErrorInfo(
@@ -323,7 +339,7 @@ public class GlobalExceptionHandler {
                 }
 
                 // ─────────────────────────────────────────────────────────────────────────────
-                // 7. Taux / remise / TVA invalides → 422
+                // 8. Taux / remise / TVA invalides → 422
                 // ─────────────────────────────────────────────────────────────────────────────
                 if ((lower.contains("taux") || lower.contains("remise") || lower.contains("tva"))
                         && (lower.contains("invalide") || lower.contains("hors") || lower.contains("négatif"))) {
@@ -334,7 +350,7 @@ public class GlobalExceptionHandler {
                 }
 
                 // ─────────────────────────────────────────────────────────────────────────────
-                // 8. Client / tiers manquant → 422
+                // 9. Client / tiers manquant → 422
                 // ─────────────────────────────────────────────────────────────────────────────
                 if (lower.contains("client") && (lower.contains("obligatoire") || lower.contains("requis") || lower.contains("manquant"))) {
                         return new BusinessErrorInfo(
@@ -344,12 +360,8 @@ public class GlobalExceptionHandler {
                 }
 
                 // ─────────────────────────────────────────────────────────────────────────────
-                // 9. ⭐ FALLBACK HEURISTIQUE : message qui ressemble à une règle métier
+                // 10. ⭐ FALLBACK HEURISTIQUE : message qui ressemble à une règle métier
                 // ─────────────────────────────────────────────────────────────────────────────
-                // On considère comme règle métier tout message qui :
-                //   - commence par un article défini (La / Le / Les / L' / Un / Une / Des) en français
-                //   - ET contient un verbe de contrainte métier
-                // Cela évite de renvoyer 500 sur toute nouvelle règle de validation ajoutée.
                 if (looksLikeBusinessRule(lower)) {
                         return new BusinessErrorInfo(
                                 HttpStatus.UNPROCESSABLE_ENTITY,
@@ -357,35 +369,14 @@ public class GlobalExceptionHandler {
                                 rawMessage);
                 }
 
-                // ─────────────────────────────────────────────────────────────────────────────
-                // Ajoute ici tes autres règles métier spécifiques au fil de l'eau…
-                // ─────────────────────────────────────────────────────────────────────────────
-
                 return null;
         }
 
         /**
          * Détecte heuristiquement si un message (déjà en minuscules) ressemble à une règle
          * métier plutôt qu'à une erreur technique.
-         * <p>
-         * Critères : le message doit commencer par un article défini/indéfini français
-         * courant ET contenir un verbe de contrainte métier.
-         * <p>
-         * Exemples qui matchent :
-         * <ul>
-         *   <li>« la facture doit contenir au moins une ligne »</li>
-         *   <li>« le montant ne peut pas être négatif »</li>
-         *   <li>« une facture ne peut pas être modifiée après certification »</li>
-         * </ul>
-         * Exemples qui ne matchent PAS (donc restent en 500) :
-         * <ul>
-         *   <li>« null »</li>
-         *   <li>« cannot invoke method because … is null »</li>
-         *   <li>« index out of bounds »</li>
-         * </ul>
          */
         private boolean looksLikeBusinessRule(String lowerMsg) {
-                // Doit démarrer par un article français courant
                 boolean startsWithArticle =
                         lowerMsg.startsWith("la ")
                                 || lowerMsg.startsWith("le ")
@@ -400,7 +391,6 @@ public class GlobalExceptionHandler {
 
                 if (!startsWithArticle) return false;
 
-                // Doit contenir un verbe / marqueur de contrainte métier
                 return lowerMsg.contains(" doit ")
                         || lowerMsg.contains(" ne peut ")
                         || lowerMsg.contains(" ne doit ")
@@ -422,7 +412,6 @@ public class GlobalExceptionHandler {
         // HELPERS — DÉSÉRIALISATION JACKSON
         // =====================================================================================
 
-        /** Construit le chemin "a.b.c" d'un champ depuis la path Jackson. */
         private String extractFieldPath(JsonMappingException jme) {
                 if (jme.getPath() == null || jme.getPath().isEmpty()) {
                         return "(racine)";
@@ -434,7 +423,6 @@ public class GlobalExceptionHandler {
                         .orElse("(racine)");
         }
 
-        /** Message métier clair selon le type cible du champ fautif. */
         private String buildFormatErrorMessage(String field, String value, Class<?> target) {
                 if (target == null) {
                         return String.format("La valeur '%s' du champ '%s' a un format invalide.", value, field);
@@ -737,7 +725,6 @@ public class GlobalExceptionHandler {
         private McfBusinessErrorInfo classifyMcfBusinessError(String rawMessage) {
                 String detail = rawMessage;
 
-                // Extraire le détail après "E:" (Error) ou "W:" (Warning)
                 int idx = rawMessage.indexOf("E:");
                 if (idx < 0) idx = rawMessage.indexOf("W:");
                 if (idx >= 0 && idx + 2 < rawMessage.length()) {
@@ -798,10 +785,6 @@ public class GlobalExceptionHandler {
 
         /**
          * Détecte une vraie panne de communication avec le MCF (port série, timeout, matériel absent).
-         * <p>
-         * ⚠️ Ne classe PAS comme panne de communication une réponse métier du MCF
-         * (ex: « C0h échoué : E:Invoice number cannot be duplicated! »), même si le
-         * service MCF préfixe le message par « Échec de la communication avec le MCF ».
          */
         private boolean isMcfCommunicationFailure(Throwable ex) {
                 Throwable current = ex;
@@ -812,7 +795,6 @@ public class GlobalExceptionHandler {
                         }
                         String message = current.getMessage();
                         if (message != null) {
-                                // ⚠️ Garde-fou : une réponse métier du MCF n'est PAS une panne de communication
                                 if (isMcfBusinessError(message)) {
                                         return false;
                                 }
@@ -878,11 +860,6 @@ public class GlobalExceptionHandler {
 
         /**
          * Requête invalide (argument, format, base64...).
-         * <ul>
-         *   <li>Licence → classification dédiée.</li>
-         *   <li>Règle métier → 4xx adapté.</li>
-         *   <li>Sinon → 400.</li>
-         * </ul>
          */
         @ExceptionHandler(IllegalArgumentException.class)
         public ResponseEntity<ErrorResponse> handleIllegalArgumentException(IllegalArgumentException ex, HttpServletRequest request) {
@@ -938,14 +915,6 @@ public class GlobalExceptionHandler {
 
         /**
          * Erreur de désérialisation du corps de requête.
-         *
-         * Exploite la cause racine (Jackson) pour indiquer précisément :
-         *  - quel champ est fautif,
-         *  - quelle valeur a été reçue,
-         *  - quel format était attendu.
-         *
-         * Renvoie une ValidationErrorResponse avec un map fieldErrors
-         * directement exploitable côté client.
          */
         @ExceptionHandler(HttpMessageNotReadableException.class)
         public ResponseEntity<ValidationErrorResponse> handleHttpMessageNotReadable(
@@ -954,8 +923,7 @@ public class GlobalExceptionHandler {
                 Throwable cause = ex.getCause();
                 Map<String, String> fieldErrors = new HashMap<>();
 
-                // 1) Format d'un champ précis (date, nombre, UUID, enum…)
-                //    InvalidFormatException hérite de MismatchedInputException → à tester en premier.
+                // 1) Format d'un champ précis
                 if (cause instanceof InvalidFormatException ife) {
                         String field = extractFieldPath(ife);
                         String value = String.valueOf(ife.getValue());
@@ -973,7 +941,7 @@ public class GlobalExceptionHandler {
                                 request, fieldErrors);
                 }
 
-                // 2) Type incompatible sans erreur de format (objet ↔ scalaire, etc.)
+                // 2) Type incompatible sans erreur de format
                 if (cause instanceof MismatchedInputException mie) {
                         String field = extractFieldPath(mie);
                         Class<?> target = mie.getTargetType();
@@ -1004,7 +972,7 @@ public class GlobalExceptionHandler {
                                 request, fieldErrors);
                 }
 
-                // 4) Fallback : on garde le message brut d'origine, c'est toujours mieux que rien
+                // 4) Fallback
                 String raw = ex.getMostSpecificCause().getMessage();
                 fieldErrors.put("(corps)", raw);
 
@@ -1028,18 +996,92 @@ public class GlobalExceptionHandler {
                 return buildError(HttpStatus.UNAUTHORIZED, "Non authentifié", "Vous devez être authentifié", request);
         }
 
+        // =====================================================================================
+        // ⭐ 12. GESTION DES ERREURS D'ACCÈS AUX DONNÉES (AVEC DÉTECTION MÉTIER ENCAPSULÉE)
+        // =====================================================================================
+
+        /**
+         * Handler spécifique pour {@link InvalidDataAccessApiUsageException}.
+         * <p>
+         * Cette exception est levée par Spring/Hibernate lorsqu'une opération JPA est
+         * utilisée de manière incorrecte — c'est notamment le cas quand un callback
+         * {@code @PrePersist} / {@code @PreUpdate} (ex: {@code InvoiceLine.validate()})
+         * lance une {@link IllegalStateException} ou une {@link IllegalArgumentException}.
+         * <p>
+         * On délègue à {@link #handleDataAccessException(DataAccessException, HttpServletRequest)}
+         * pour appliquer la même logique de classification métier.
+         */
+        @ExceptionHandler(InvalidDataAccessApiUsageException.class)
+        public ResponseEntity<ErrorResponse> handleInvalidDataAccessApiUsage(
+                InvalidDataAccessApiUsageException ex, HttpServletRequest request) {
+                return handleDataAccessException(ex, request);
+        }
+
+        /**
+         * Gestion unifiée des erreurs d'accès aux données.
+         * <p>
+         * ⭐ Point crucial : Spring/Hibernate encapsule souvent une règle MÉTIER dans une
+         * {@link DataAccessException} (ex: {@code InvalidDataAccessApiUsageException} →
+         * {@code IllegalStateException} levée par un {@code @PrePersist}).
+         * <p>
+         * On inspecte donc la <b>cause racine</b> pour :
+         * <ol>
+         *   <li>Détecter les erreurs de LICENCE → statut HTTP adapté.</li>
+         *   <li>Détecter les règles MÉTIER (montants non calculés, facture vide, etc.)
+         *       → 4xx adapté au lieu d'un 500 opaque.</li>
+         *   <li>Sinon → vrai 500 (erreur technique d'accès aux données).</li>
+         * </ol>
+         */
         @ExceptionHandler(DataAccessException.class)
         public ResponseEntity<ErrorResponse> handleDataAccessException(DataAccessException ex, HttpServletRequest request) {
+
+                // 1) Récupérer la cause racine la plus spécifique
+                Throwable root = ex.getMostSpecificCause();
+                String rootMsg = (root != null) ? root.getMessage() : null;
+
+                // 2) Cause racine de type métier : IllegalStateException / IllegalArgumentException
+                if (root instanceof IllegalStateException || root instanceof IllegalArgumentException) {
+
+                        // 2.a) Erreur de licence encapsulée
+                        if (isLicenseRelated(rootMsg)) {
+                                LicenseErrorInfo info = classifyLicenseError(rootMsg);
+                                log.warn("Licence encapsulée dans DataAccessException : {} → {}",
+                                        rootMsg, info.status());
+                                return buildError(info.status(), info.title(), info.message(), request);
+                        }
+
+                        // 2.b) Règle métier encapsulée (ex: montants non calculés)
+                        BusinessErrorInfo businessInfo = classifyBusinessError(rootMsg);
+                        if (businessInfo != null) {
+                                log.warn("Règle métier encapsulée dans DataAccessException : {} → {}",
+                                        rootMsg, businessInfo.status());
+                                return buildError(businessInfo.status(), businessInfo.title(),
+                                        businessInfo.message(), request);
+                        }
+                }
+
+                // 2.c) Tenter la classification métier sur le message brut (au cas où
+                //      la cause racine n'est pas une IllegalStateException/IllegalArgumentException)
+                BusinessErrorInfo businessInfo = classifyBusinessError(ex.getMessage());
+                if (businessInfo != null) {
+                        log.warn("Règle métier détectée dans DataAccessException : {} → {}",
+                                ex.getMessage(), businessInfo.status());
+                        return buildError(businessInfo.status(), businessInfo.title(),
+                                businessInfo.message(), request);
+                }
+
+                // 3) Fallback : vraie erreur technique d'accès aux données
                 log.error("Erreur d'accès aux données : {}", ex.getMessage(), ex);
-                return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur base de données", "Une erreur est survenue lors de l'accès aux données", request);
+                return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur base de données",
+                        "Une erreur est survenue lors de l'accès aux données", request);
         }
 
         /**
          * IllegalStateException :
          * <ol>
-         *   <li>Si le message concerne une licence → classification dédiée.</li>
-         *   <li>Si le message correspond à une règle métier connue → 4xx adapté (ex: 400, 422).</li>
-         *   <li>Sinon → 500 (état incohérent du serveur).</li>
+         *   <li>Licence → classification dédiée.</li>
+         *   <li>Règle métier connue → 4xx adapté.</li>
+         *   <li>Sinon → 500.</li>
          * </ol>
          */
         @ExceptionHandler(IllegalStateException.class)
@@ -1053,7 +1095,7 @@ public class GlobalExceptionHandler {
                         return buildError(info.status(), info.title(), info.message(), request);
                 }
 
-                // 2. ⭐ Règle métier — ce n'est PAS un bug serveur, on log en WARN
+                // 2. Règle métier
                 BusinessErrorInfo businessInfo = classifyBusinessError(msg);
                 if (businessInfo != null) {
                         log.warn("Règle métier violée (IllegalStateException) : {} → {}", msg, businessInfo.status());
@@ -1085,17 +1127,7 @@ public class GlobalExceptionHandler {
         }
 
         /**
-         * Filet de sécurité RuntimeException : délègue aux cas licence, métier, MCF métier
-         * et MCF communication, sinon 500.
-         * <p>
-         * ⚠️ L'ordre est important :
-         * <ol>
-         *   <li>Licence</li>
-         *   <li>Règle métier (facture vide, non imprimable, etc.)</li>
-         *   <li>Erreur MÉTIER MCF (ex: « C0h échoué : E:Invoice number cannot be duplicated! »)</li>
-         *   <li>Vraie panne de communication MCF (port série, timeout…)</li>
-         *   <li>Erreur serveur générique</li>
-         * </ol>
+         * Filet de sécurité RuntimeException.
          */
         @ExceptionHandler(RuntimeException.class)
         public ResponseEntity<ErrorResponse> handleRuntimeException(RuntimeException ex, HttpServletRequest request) {
@@ -1108,23 +1140,21 @@ public class GlobalExceptionHandler {
                         return buildError(info.status(), info.title(), info.message(), request);
                 }
 
-                // Cas 2 : ⭐ règle métier (facture vide, non imprimable, exercice clos, etc.)
+                // Cas 2 : règle métier
                 BusinessErrorInfo businessInfo = classifyBusinessError(msg);
                 if (businessInfo != null) {
                         log.warn("RuntimeException métier : {} → {}", msg, businessInfo.status());
                         return buildError(businessInfo.status(), businessInfo.title(), businessInfo.message(), request);
                 }
 
-                // Cas 3 : erreur MÉTIER du MCF (le MCF a répondu, mais avec un code d'échec)
-                //         ⚠️ À tester AVANT isMcfCommunicationFailure, car le service MCF
-                //         préfixe ces réponses par "Échec de la communication avec le MCF : ..."
+                // Cas 3 : erreur MÉTIER MCF
                 if (isMcfBusinessError(msg)) {
                         McfBusinessErrorInfo info = classifyMcfBusinessError(msg);
                         log.warn("Erreur métier MCF : {} → {}", msg, info.status());
                         return buildError(info.status(), info.title(), info.message(), request);
                 }
 
-                // Cas 4 : MCF injoignable (vraie panne de communication)
+                // Cas 4 : MCF injoignable
                 if (isMcfCommunicationFailure(ex)) {
                         log.warn("MCF injoignable : {}", msg);
                         return buildError(HttpStatus.SERVICE_UNAVAILABLE, "MCF indisponible",
