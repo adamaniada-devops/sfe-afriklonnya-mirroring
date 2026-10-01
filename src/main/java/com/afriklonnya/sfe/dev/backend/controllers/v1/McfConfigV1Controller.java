@@ -12,9 +12,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
-import com.afriklonnya.sfe.dev.backend.dtos.mcfconfig.McfConfigCreateDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.mcfconfig.McfConfigResponseDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.mcfconfig.McfConfigUpdateDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.McfConfigDTO.*;
 import com.afriklonnya.sfe.dev.backend.entities.McfConfig;
 import com.afriklonnya.sfe.dev.backend.services.v1.McfConfigV1Service;
 import com.afriklonnya.sfe.dev.backend.specifications.McfConfigSpecification;

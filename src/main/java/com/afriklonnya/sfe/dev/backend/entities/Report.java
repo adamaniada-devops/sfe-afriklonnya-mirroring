@@ -1,3 +1,11 @@
+/*
+ * @Author: NIADA Adama
+ * @Email: adama.niada.devops@gmail.com
+ * @Date: 2026-08-31 15:01:49
+ * @LastEditTime: 2026-10-01 13:33:21
+ * @LastEditors: NIADA Adama
+ * @Description: 
+ */
 package com.afriklonnya.sfe.dev.backend.entities;
 
 import com.afriklonnya.sfe.dev.backend.entities.commons.IdentifiableEntity;

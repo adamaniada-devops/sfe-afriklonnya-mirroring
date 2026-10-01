@@ -10,12 +10,9 @@ import com.afriklonnya.sfe.dev.backend.repositories.UserRepository;
 import com.afriklonnya.sfe.dev.backend.repositories.LicenseRepository;
 import com.afriklonnya.sfe.dev.backend.configs.securities.CustomUserDetailsService.UserPrincipal;
 import com.afriklonnya.sfe.dev.backend.configs.securities.JwtUtil;
-
 import jakarta.persistence.EntityNotFoundException;
-
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.CredentialsExpiredException;
@@ -30,6 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.Collections;
+import java.util.Date;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
@@ -51,10 +49,6 @@ public class AuthV1Service {
         // =====================================================================
         @Transactional
         public AuthResponse login(LoginRequest request) {
-                // Pas de try/catch : Spring Security lève déjà BadCredentialsException,
-                // DisabledException, LockedException, CredentialsExpiredException…
-                // Ces exceptions sont interceptées par GlobalExceptionHandler
-                // (handleBadCredentials → 401, handleDisabled → 403, etc.)
                 Authentication authentication = authenticationManager.authenticate(
                         new UsernamePasswordAuthenticationToken(
                                 request.getIdentifier(), request.getPassword())
@@ -144,21 +138,112 @@ public class AuthV1Service {
         }
 
         // =====================================================================
+        // CHECK AUTH — nouvelle méthode
+        // =====================================================================
+        /**
+         * Vérifie l'état d'authentification à partir du token brut (avec ou sans préfixe "Bearer ").
+         * Renvoie authenticated=false + reason si le token est invalide, révoqué, expiré,
+         * si l'utilisateur est introuvable ou désactivé.
+         */
+        @Transactional(readOnly = true)
+        public AuthCheckResponse checkAuth(String bearerToken) {
+                if (bearerToken == null || bearerToken.isBlank()) {
+                return AuthCheckResponse.builder()
+                        .authenticated(false)
+                        .reason("Token manquant")
+                        .build();
+                }
+
+                String token = bearerToken.startsWith("Bearer ")
+                        ? bearerToken.substring(7)
+                        : bearerToken;
+
+                // 1. Token révoqué ?
+                try {
+                if (jwtUtil.isTokenRevoked(token)) {
+                        return AuthCheckResponse.builder()
+                                .authenticated(false)
+                                .reason("Token révoqué")
+                                .build();
+                }
+                } catch (Exception e) {
+                return AuthCheckResponse.builder()
+                        .authenticated(false)
+                        .reason("Token invalide")
+                        .build();
+                }
+
+                // 2. Extraction des claims
+                String username;
+                Date expiration;
+                try {
+                username = jwtUtil.extractUsername(token);
+                expiration = jwtUtil.extractExpiration(token);
+                } catch (Exception e) {
+                return AuthCheckResponse.builder()
+                        .authenticated(false)
+                        .reason("Token illisible ou expiré")
+                        .build();
+                }
+
+                if (username == null) {
+                return AuthCheckResponse.builder()
+                        .authenticated(false)
+                        .reason("Token invalide")
+                        .build();
+                }
+
+                // 3. Expiration explicite (au cas où)
+                if (expiration != null && expiration.before(new Date())) {
+                return AuthCheckResponse.builder()
+                        .authenticated(false)
+                        .reason("Token expiré")
+                        .build();
+                }
+
+                // 4. Utilisateur
+                User user = userRepository.findByIdentifier(username).orElse(null);
+                if (user == null) {
+                return AuthCheckResponse.builder()
+                        .authenticated(false)
+                        .reason("Utilisateur introuvable")
+                        .build();
+                }
+
+                if (Boolean.FALSE.equals(user.getActive())) {
+                return AuthCheckResponse.builder()
+                        .authenticated(false)
+                        .reason("Compte désactivé")
+                        .build();
+                }
+
+                long expiresIn = expiration != null
+                        ? Math.max(0L, (expiration.getTime() - System.currentTimeMillis()) / 1000)
+                        : 0L;
+
+                Profile profile = user.getProfile();
+
+                return AuthCheckResponse.builder()
+                        .authenticated(true)
+                        .userId(user.getId())
+                        .username(user.getUsername())
+                        .email(user.getEmail())
+                        .phone(user.getPhone())
+                        .profileId(profile != null ? profile.getId() : null)
+                        .profileName(profile != null ? profile.getName() : null)
+                        .permissions(extractPermissionNames(profile))
+                        .expiresIn(expiresIn)
+                        .build();
+        }
+
+        // =====================================================================
         // Helpers
         // =====================================================================
 
-        /**
-         * Vérifie qu'un utilisateur rattaché à un contribuable possède une licence valide.
-         * Un utilisateur sans profil / sans taxpayer (utilisateur "global") passe le contrôle.
-         *
-         * Le message contient volontairement "licence" → il est intercepté par
-         * {@code GlobalExceptionHandler.classifyLicenseError} qui renvoie 403 FORBIDDEN
-         * (voir branche « aucune licence active »).
-         */
         private void ensureUserHasValidLicense(User user) {
                 Profile profile = user.getProfile();
                 if (profile == null || profile.getTaxpayer() == null) {
-                return; // utilisateur global → pas de vérification
+                return; // utilisateur global
                 }
 
                 Taxpayer taxpayer = profile.getTaxpayer();
@@ -172,7 +257,6 @@ public class AuthV1Service {
                         .isEmpty();
 
                 if (!hasValidLicense) {
-                // ⚠ Le mot "licence" doit rester dans le message pour être classifié en 403.
                 throw new IllegalStateException(
                         "Aucune licence active n'a été trouvée pour votre organisation "
                                 + taxpayerName + " (taxpayerName: " + taxpayerName + ")."
@@ -196,10 +280,6 @@ public class AuthV1Service {
                         .build();
         }
 
-        /**
-         * Extrait les noms des permissions depuis le profil.
-         * Renvoie un Set vide si aucun profil / aucune permission.
-         */
         private Set<String> extractPermissionNames(Profile profile) {
                 if (profile == null
                         || profile.getPermissions() == null

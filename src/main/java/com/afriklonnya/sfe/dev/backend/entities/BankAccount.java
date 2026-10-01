@@ -16,7 +16,7 @@ import org.jsoup.safety.Safelist;
  *
  * <p><b>Note Jackson :</b> la back-reference {@code taxpayer} est annotée {@link JsonIgnore}
  * afin d'éviter une récursion infinie lors de la sérialisation JSON
- * (par exemple dans {@code ElectronicJournalV1Service} qui produit un snapshot
+ * (par exemple dans qui produit un snapshot
  * du graphe d'objets pour le journal électronique inaltérable).</p>
  */
 @Entity

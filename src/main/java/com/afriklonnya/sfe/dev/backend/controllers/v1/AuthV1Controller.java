@@ -10,6 +10,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -43,6 +44,20 @@ public class AuthV1Controller {
     public ResponseEntity<AuthResponse> refreshToken(@Valid @RequestBody RefreshTokenRequest request) {
         AuthResponse response = authService.refreshToken(request);
         return ResponseEntity.ok(response);
+    }
+
+    /**
+     * Endpoint de vérification de l'état d'authentification.
+     * Retourne 200 avec authenticated=true si le token est valide,
+     * sinon 401 avec authenticated=false + reason.
+     */
+    @GetMapping("/check")
+    @Operation(summary = "Vérifier l'état d'authentification à partir du token")
+    public ResponseEntity<AuthCheckResponse> check(
+            @RequestHeader(value = "Authorization", required = false) String authHeader) {
+        AuthCheckResponse response = authService.checkAuth(authHeader);
+        HttpStatus status = response.isAuthenticated() ? HttpStatus.OK : HttpStatus.UNAUTHORIZED;
+        return ResponseEntity.status(status).body(response);
     }
 
     @PostMapping("/activate-license")

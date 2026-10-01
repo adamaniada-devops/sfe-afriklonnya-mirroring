@@ -1,8 +1,6 @@
 package com.afriklonnya.sfe.dev.backend.services.v1;
 
-import com.afriklonnya.sfe.dev.backend.dtos.bankaccount.BankAccountCreateDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.bankaccount.BankAccountResponseDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.bankaccount.BankAccountUpdateDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.BankAccountDTO.*;
 import com.afriklonnya.sfe.dev.backend.dtos.TaxpayerDTO.*;
 import com.afriklonnya.sfe.dev.backend.entities.BankAccount;
 import com.afriklonnya.sfe.dev.backend.entities.Taxpayer;

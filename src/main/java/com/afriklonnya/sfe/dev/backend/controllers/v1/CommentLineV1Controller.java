@@ -1,8 +1,6 @@
 package com.afriklonnya.sfe.dev.backend.controllers.v1;
 
-import com.afriklonnya.sfe.dev.backend.dtos.commentline.CommentLineCreateDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.commentline.CommentLineResponseDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.commentline.CommentLineUpdateDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.CommentLineDTO.*;
 import com.afriklonnya.sfe.dev.backend.entities.CommentLine;
 import com.afriklonnya.sfe.dev.backend.services.v1.CommentLineV1Service;
 import com.afriklonnya.sfe.dev.backend.specifications.CommentLineSpecification;

@@ -19,6 +19,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import jakarta.persistence.EntityNotFoundException;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
@@ -33,6 +34,12 @@ import java.util.UUID;
  * <b>dans le thread et la transaction de l'appelant</b> (où les proxies Hibernate sont
  * encore attachés), puis seule une structure immuable de primitives est transmise au
  * thread asynchrone.</p>
+ *
+ * <p><b>Correctif v1.0.2</b> : le {@code eventTimestamp} est désormais figé dans
+ * {@link PreparedJournalEntry} et utilisé à la fois pour le calcul du hash
+ * <b>et</b> pour la persistance. Sans cela, {@link #verifyChainIntegrity()} renvoyait
+ * systématiquement {@code false} car {@code @CreationTimestamp} produisait un instant
+ * différent de celui utilisé pour le hash.</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -54,13 +61,15 @@ public class ElectronicJournalV1Service {
     @Autowired
     private ElectronicJournalV1Service self;
 
-    // ---------- Méthode utilitaire pour SHA-256 ----------
+    // ══════════════════════════════════════════════════════════════
+    // Utilitaire SHA-256
+    // ══════════════════════════════════════════════════════════════
 
     private static String sha256Hex(byte[] bytes) {
         try {
             MessageDigest digest = MessageDigest.getInstance(SHA_256);
             byte[] hash = digest.digest(bytes);
-            StringBuilder hexString = new StringBuilder();
+            StringBuilder hexString = new StringBuilder(hash.length * 2);
             for (byte b : hash) {
                 String hex = Integer.toHexString(0xff & b);
                 if (hex.length() == 1) hexString.append('0');
@@ -72,7 +81,9 @@ public class ElectronicJournalV1Service {
         }
     }
 
-    // ---------- Écriture (append-only) ----------
+    // ══════════════════════════════════════════════════════════════
+    // Écriture (append-only)
+    // ══════════════════════════════════════════════════════════════
 
     /**
      * Point d'entrée public recommandé.
@@ -104,8 +115,6 @@ public class ElectronicJournalV1Service {
      * Conservé pour compatibilité avec l'API existante.
      *
      * @deprecated Utiliser {@link #logEvent(ElectronicJournalDTO.EventContext)} à la place.
-     *             Cette méthode applique désormais exactement la même logique (sérialisation
-     *             synchrone + persistance asynchrone).
      */
     @Deprecated(since = "1.0.1", forRemoval = false)
     public void logEventAsync(ElectronicJournalDTO.EventContext context) {
@@ -131,6 +140,9 @@ public class ElectronicJournalV1Service {
     private void persist(PreparedJournalEntry prepared, String mode) {
         try {
             ElectronicJournal entry = ElectronicJournal.builder()
+                    // ⚠️ NE PAS laisser @CreationTimestamp écraser ce timestamp : il doit
+                    //    être identique à celui utilisé pour calculer currentHash.
+                    .eventTimestamp(prepared.eventTimestamp())
                     .userId(prepared.userId())
                     .eventType(prepared.eventType())
                     .entityType(prepared.entityType())
@@ -158,8 +170,8 @@ public class ElectronicJournalV1Service {
     /**
      * Prépare tous les champs de l'entrée journal <b>avant</b> de basculer en asynchrone :
      * <ul>
-     *   <li>Sérialisation JSON du snapshot (accès aux proxies Hibernate → doit rester
-     *       dans la transaction appelante).</li>
+     *   <li>Sérialisation JSON du snapshot (accès aux proxies Hibernate).</li>
+     *   <li>Figeage du timestamp qui servira à la fois au hash et à la persistance.</li>
      *   <li>Calcul du chaînage cryptographique (lecture de la dernière entrée + SHA-256).</li>
      * </ul>
      */
@@ -167,12 +179,15 @@ public class ElectronicJournalV1Service {
         try {
             String snapshotJson = serializeSnapshot(context.getSnapshot());
 
+            // ✅ Timestamp figé : utilisé pour le hash ET pour la persistance
+            Instant eventTimestamp = Instant.now();
+
             String previousHash = journalRepository.findTopByOrderByEventTimestampDesc()
                     .map(ElectronicJournal::getCurrentHash)
                     .orElse(GENESIS_HASH);
 
-            String raw = previousHash + snapshotJson + Instant.now();
-            String currentHash = sha256Hex(raw.getBytes());
+            String raw = previousHash + snapshotJson + eventTimestamp;
+            String currentHash = sha256Hex(raw.getBytes(StandardCharsets.UTF_8));
 
             return new PreparedJournalEntry(
                     context.getUserId(),
@@ -185,7 +200,8 @@ public class ElectronicJournalV1Service {
                     context.getSourceIp(),
                     context.getAdditionalInfo(),
                     previousHash,
-                    currentHash
+                    currentHash,
+                    eventTimestamp
             );
         } catch (Exception e) {
             log.error("Échec de préparation de l'entrée journal : {}", e.getMessage(), e);
@@ -207,13 +223,14 @@ public class ElectronicJournalV1Service {
         return mapper.writeValueAsString(snapshot);
     }
 
-    // ---------- Consultation ----------
+    // ══════════════════════════════════════════════════════════════
+    // Consultation
+    // ══════════════════════════════════════════════════════════════
 
     @Transactional(readOnly = true)
     public Page<ElectronicJournalResponseDTO> getAllJournalEntries(
             Specification<ElectronicJournal> spec,
-            Pageable pageable
-    ) {
+            Pageable pageable) {
         Specification<ElectronicJournal> nonNullSpec = spec != null ? spec : Specification.where(null);
         Pageable nonNullPageable = pageable != null ? pageable : Pageable.unpaged();
         return journalRepository.findAll(nonNullSpec, nonNullPageable)
@@ -227,8 +244,17 @@ public class ElectronicJournalV1Service {
         return toDetailDto(entry);
     }
 
-    // ---------- Vérification d'intégrité ----------
+    // ══════════════════════════════════════════════════════════════
+    // Vérification d'intégrité
+    // ══════════════════════════════════════════════════════════════
 
+    /**
+     * Recalcule toute la chaîne cryptographique et vérifie que chaque hash correspond.
+     *
+     * <p><b>Condition de succès</b> : le {@code eventTimestamp} stocké doit être
+     * exactement celui utilisé lors du calcul du hash — ce qui est garanti depuis
+     * le correctif v1.0.2 (voir {@link PreparedJournalEntry#eventTimestamp()}).</p>
+     */
     @Transactional(readOnly = true)
     public boolean verifyChainIntegrity() {
         List<ElectronicJournal> allEntries = journalRepository.findAllByOrderByEventTimestampAsc();
@@ -238,13 +264,15 @@ public class ElectronicJournalV1Service {
         String expectedPrevious = GENESIS_HASH;
         for (ElectronicJournal entry : allEntries) {
             if (!entry.getPreviousHash().equals(expectedPrevious)) {
-                log.error("Faille d'intégrité : précédent hash ne correspond pas pour l'entrée {}", entry.getId());
+                log.error("Faille d'intégrité : previous_hash ne correspond pas pour l'entrée {}",
+                        entry.getId());
                 return false;
             }
             String raw = entry.getPreviousHash() + entry.getDataSnapshot() + entry.getEventTimestamp();
-            String calculated = sha256Hex(raw.getBytes());
+            String calculated = sha256Hex(raw.getBytes(StandardCharsets.UTF_8));
             if (!calculated.equals(entry.getCurrentHash())) {
-                log.error("Faille d'intégrité : hash courant invalide pour l'entrée {}", entry.getId());
+                log.error("Faille d'intégrité : current_hash invalide pour l'entrée {}",
+                        entry.getId());
                 return false;
             }
             expectedPrevious = entry.getCurrentHash();
@@ -252,7 +280,9 @@ public class ElectronicJournalV1Service {
         return true;
     }
 
-    // ---------- Mapping ----------
+    // ══════════════════════════════════════════════════════════════
+    // Mapping
+    // ══════════════════════════════════════════════════════════════
 
     private ElectronicJournalResponseDTO toResponseDto(ElectronicJournal entry) {
         ElectronicJournalResponseDTO dto = new ElectronicJournalResponseDTO();
@@ -278,7 +308,8 @@ public class ElectronicJournalV1Service {
     }
 
     private ElectronicJournalDTO.ElectronicJournalDetailDTO toDetailDto(ElectronicJournal entry) {
-        ElectronicJournalDTO.ElectronicJournalDetailDTO dto = new ElectronicJournalDTO.ElectronicJournalDetailDTO();
+        ElectronicJournalDTO.ElectronicJournalDetailDTO dto =
+                new ElectronicJournalDTO.ElectronicJournalDetailDTO();
         dto.setId(entry.getId());
         dto.setEventTimestamp(entry.getEventTimestamp());
         dto.setUserId(entry.getUserId());
@@ -301,12 +332,18 @@ public class ElectronicJournalV1Service {
         return dto;
     }
 
-    // ---------- Conteneur immuable ----------
+    // ══════════════════════════════════════════════════════════════
+    // Conteneur immuable
+    // ══════════════════════════════════════════════════════════════
 
     /**
-     * Structure immuable contenant <b>uniquement</b> des primitives / String / UUID,
-     * sûre à transmettre à un thread {@code @Async}. Aucune entité JPA, aucun proxy
-     * Hibernate ne traverse cette frontière.
+     * Structure immuable contenant <b>uniquement</b> des primitives / String / UUID /
+     * Instant, sûre à transmettre à un thread {@code @Async}. Aucune entité JPA, aucun
+     * proxy Hibernate ne traverse cette frontière.
+     *
+     * <p>{@code eventTimestamp} est figé ici pour garantir que le timestamp utilisé
+     * dans le calcul du hash est exactement celui qui sera persisté (voir le
+     * correctif v1.0.2).</p>
      */
     public record PreparedJournalEntry(
             String userId,
@@ -319,7 +356,8 @@ public class ElectronicJournalV1Service {
             String sourceIp,
             String additionalInfo,
             String previousHash,
-            String currentHash
+            String currentHash,
+            Instant eventTimestamp
     ) {
     }
 }

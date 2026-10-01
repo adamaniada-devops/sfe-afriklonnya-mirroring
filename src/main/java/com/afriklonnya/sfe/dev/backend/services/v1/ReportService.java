@@ -6,6 +6,7 @@ import com.afriklonnya.sfe.dev.backend.entities.*;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceType;
 import com.afriklonnya.sfe.dev.backend.enums.ReportType;
 import com.afriklonnya.sfe.dev.backend.repositories.*;
+import com.afriklonnya.sfe.dev.backend.utils.IpUtils;
 import com.afriklonnya.sfe.dev.backend.utils.UserUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -20,6 +21,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -28,6 +30,8 @@ import java.util.concurrent.atomic.AtomicReference;
 @Slf4j
 public class ReportService {
 
+    private static final ZoneOffset REFERENCE_ZONE = ZoneOffset.UTC;
+
     private final ReportRepository reportRepository;
     private final InvoiceRepository invoiceRepository;
     private final TaxpayerRepository taxpayerRepository;
@@ -35,32 +39,12 @@ public class ReportService {
     private final ElectronicJournalV1Service journalService;
     private final UserUtils userUtils;
 
-    /** Mapper local, dédié à la sérialisation JSON des contenus de rapport. */
     private final ObjectMapper jsonMapper = new ObjectMapper()
             .registerModule(new JavaTimeModule())
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
 
     // ===================== RAPPORT X =====================
 
-    /**
-     * Génère un rapport X.
-     *
-     * <p>Deux modes :</p>
-     * <ul>
-     *   <li><b>Quotidien</b> ({@code periodic = false}) : la période va du
-     *       dernier Z (inclus) jusqu'à maintenant. Les dates fournies dans
-     *       la requête sont ignorées.</li>
-     *   <li><b>Périodique</b> ({@code periodic = true}) : la période est
-     *       celle fournie dans la requête, validée et bornée.</li>
-     * </ul>
-     *
-     * <p>Le type du rapport persisté est {@code X_PERIODIC} ou
-     * {@code X_DAILY} selon le mode, ce qui permet de distinguer les deux
-     * dans l'historique et le journal électronique.</p>
-     *
-     * <p>Un rapport X ne clôture PAS la journée : plusieurs X peuvent
-     * coexister dans la même journée.</p>
-     */
     @Transactional
     public ReportResponse generateXReport(UUID taxpayerId, ReportGenerateRequest request) {
         Objects.requireNonNull(request, "La requête de génération ne peut pas être nulle.");
@@ -72,7 +56,6 @@ public class ReportService {
         String label;
 
         if (request.isPeriodic()) {
-            // ---- X périodique : période explicite, obligatoire et validée ----
             if (request.getPeriodStart() == null || request.getPeriodEnd() == null) {
                 throw new IllegalArgumentException(
                         "Les dates periodStart et periodEnd sont obligatoires "
@@ -85,13 +68,12 @@ public class ReportService {
             reportType = ReportType.X_PERIODIC;
             label = "X-Report périodique";
         } else {
-            // ---- X quotidien : depuis la fin du dernier Z jusqu'à maintenant ----
             Optional<Report> lastZ = reportRepository.findLastZReport(taxpayerId);
             start = lastZ
                     .map(Report::getPeriodEnd)
-                    .orElseGet(() -> LocalDateTime.now()
+                    .orElseGet(() -> nowUtc()
                             .withHour(0).withMinute(0).withSecond(0).withNano(0));
-            end = LocalDateTime.now();
+            end = nowUtc();
 
             reportType = ReportType.X_DAILY;
             label = "X-Report quotidien";
@@ -114,9 +96,9 @@ public class ReportService {
     @Transactional
     public ReportResponse generateZReport(UUID taxpayerId) {
         Taxpayer taxpayer = getTaxpayer(taxpayerId);
-        LocalDateTime start = LocalDateTime.now()
+        LocalDateTime start = nowUtc()
                 .withHour(0).withMinute(0).withSecond(0).withNano(0);
-        LocalDateTime end = LocalDateTime.now();
+        LocalDateTime end = nowUtc();
 
         if (reportRepository.existsByTaxpayerIdAndReportTypeAndGeneratedAtBetween(
                 taxpayerId, ReportType.Z, start, end)) {
@@ -141,9 +123,9 @@ public class ReportService {
     @Transactional
     public ReportResponse generateAReport(UUID taxpayerId) {
         Taxpayer taxpayer = getTaxpayer(taxpayerId);
-        LocalDateTime start = LocalDateTime.now()
+        LocalDateTime start = nowUtc()
                 .withHour(0).withMinute(0).withSecond(0).withNano(0);
-        LocalDateTime end = LocalDateTime.now();
+        LocalDateTime end = nowUtc();
 
         if (reportRepository.existsByTaxpayerIdAndReportTypeAndGeneratedAtBetween(
                 taxpayerId, ReportType.A, start, end)) {
@@ -165,14 +147,6 @@ public class ReportService {
 
     // ===================== CONSULTATION =====================
 
-    /**
-     * Récupère un rapport par son identifiant.
-     *
-     * <p>Vérifie que le rapport appartient bien au taxpayer de l'utilisateur
-     * connecté. Renvoie {@link AccessDeniedException} sinon, afin d'éviter
-     * qu'un utilisateur puisse lire les rapports d'une autre organisation
-     * en devinant un UUID.</p>
-     */
     @Transactional(readOnly = true)
     public ReportResponse getReportById(UUID reportId) {
         Report report = reportRepository.findById(reportId)
@@ -193,27 +167,22 @@ public class ReportService {
 
     // ===================== MÉTHODES PRIVÉES =====================
 
+    private LocalDateTime nowUtc() {
+        return LocalDateTime.now(REFERENCE_ZONE);
+    }
+
     private Taxpayer getTaxpayer(UUID id) {
         return taxpayerRepository.findById(id)
                 .orElseThrow(() -> new EntityNotFoundException(
                         "Contribuable introuvable avec l'ID : " + id));
     }
 
-    /**
-     * Valide une période fournie pour un rapport X périodique.
-     *
-     * <ul>
-     *   <li>start &le; end ;</li>
-     *   <li>start et end ne peuvent être dans le futur ;</li>
-     *   <li>la période ne peut excéder 1 an.</li>
-     * </ul>
-     */
     private void validatePeriod(LocalDateTime start, LocalDateTime end) {
         if (start == null || end == null || start.isAfter(end)) {
             throw new IllegalArgumentException(
                     "La période est invalide : start doit être antérieur ou égal à end.");
         }
-        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime now = nowUtc();
         if (start.isAfter(now)) {
             throw new IllegalArgumentException(
                     "La date de début ne peut pas être dans le futur.");
@@ -377,7 +346,7 @@ public class ReportService {
             Report report = Report.builder()
                     .taxpayer(taxpayer)
                     .reportType(type)
-                    .generatedAt(LocalDateTime.now())
+                    .generatedAt(nowUtc())
                     .periodStart(start)
                     .periodEnd(end)
                     .content(json)
@@ -430,7 +399,10 @@ public class ReportService {
     }
 
     private void journalize(String eventType, Report report, String info) {
-        journalService.logEventAsync(ElectronicJournalDTO.EventContext.builder()
+        // ✅ IP récupérée via la source unique IpUtils (ajoutée au journal)
+        String clientIp = IpUtils.getClientIp();
+
+        journalService.logEvent(ElectronicJournalDTO.EventContext.builder()
                 .userId(userUtils.getCurrentUserUsername())
                 .eventType(eventType)
                 .entityType("REPORT")
@@ -442,6 +414,7 @@ public class ReportService {
                                 ? report.getSequenceNumber() : 0,
                         "info", info
                 ))
+                .sourceIp(clientIp)
                 .additionalInfo(info)
                 .build());
     }

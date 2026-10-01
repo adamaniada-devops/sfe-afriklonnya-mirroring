@@ -27,12 +27,6 @@ public class PermissionInitializer {
         List<Permission> defaultPermissions = Arrays.asList(
             // --- ACCÈS SIDEBAR (Menus principaux) ---
             createPermission("SFE_MENU_DASHBOARD_VIEW", "Accès au menu Dashboard"),
-            createPermission("SFE_MENU_SECURITSFE_VIEW", "Accès au menu Sécurité (Profils/Perms)"),
-            createPermission("SFE_MENU_AGENTS_VIEW", "Accès au menu Gestion des Agents"),
-            createPermission("SFE_MENU_SPORTS_VIEW", "Accès au menu Sports & Pays"),
-            createPermission("SFE_MENU_BONUS_VIEW", "Accès au menu Bonus"),
-            createPermission("SFE_MENU_LOGS_VIEW", "Accès au menu Logs d'activité"),
-            createPermission("SFE_MENU_SYSTEM_VIEW", "Accès au menu Système"),
 
             // --- GESTION DES PERMISSIONS ---
             createPermission("SFE_PERMISSION_VIEW", "Voir les permissions"),
@@ -143,7 +137,6 @@ public class PermissionInitializer {
             createPermission("SFE_LICENSE_VIEW", "Voir les licences"),
             createPermission("SFE_LICENSE_CREATE", "Créer une licence"),
             createPermission("SFE_LICENSE_UPDATE", "Mettre à jour une licence"),
-            createPermission("SFE_LICENSE_REVOKE", "Révoquer une licence"),
             createPermission("SFE_LICENSE_DELETE", "Supprimer une licence"),
             createPermission("SFE_LICENSE_BULK_DELETE", "Supprimer des licences en masse"),
 

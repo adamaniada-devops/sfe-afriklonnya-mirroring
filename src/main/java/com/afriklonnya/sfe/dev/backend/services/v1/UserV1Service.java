@@ -1,8 +1,6 @@
 package com.afriklonnya.sfe.dev.backend.services.v1;
 
-import com.afriklonnya.sfe.dev.backend.dtos.user.UserCreateDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.user.UserResponseDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.user.UserUpdateDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.UserDTO.*;
 import com.afriklonnya.sfe.dev.backend.entities.Profile;
 import com.afriklonnya.sfe.dev.backend.entities.User;
 import com.afriklonnya.sfe.dev.backend.repositories.ProfileRepository;

@@ -1,6 +1,6 @@
 package com.afriklonnya.sfe.dev.backend.services.v1;
 
-import com.afriklonnya.sfe.dev.backend.dtos.stats.StatsResponse;
+import com.afriklonnya.sfe.dev.backend.dtos.StatsResponse;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceStatus;
 import com.afriklonnya.sfe.dev.backend.repositories.*;
 import lombok.RequiredArgsConstructor;

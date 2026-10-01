@@ -1,8 +1,6 @@
 package com.afriklonnya.sfe.dev.backend.controllers.v1;
 
-import com.afriklonnya.sfe.dev.backend.dtos.withholdingtaxgroup.WithholdingTaxGroupCreateDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.withholdingtaxgroup.WithholdingTaxGroupResponseDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.withholdingtaxgroup.WithholdingTaxGroupUpdateDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.WithholdingTaxGroupDTO.*;
 import com.afriklonnya.sfe.dev.backend.entities.WithholdingTaxGroup;
 import com.afriklonnya.sfe.dev.backend.services.v1.WithholdingTaxGroupV1Service;
 import com.afriklonnya.sfe.dev.backend.specifications.WithholdingTaxGroupSpecification;

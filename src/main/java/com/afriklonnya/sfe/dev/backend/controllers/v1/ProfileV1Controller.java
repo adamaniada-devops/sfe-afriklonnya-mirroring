@@ -12,9 +12,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
-import com.afriklonnya.sfe.dev.backend.dtos.profile.ProfileCreateDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.profile.ProfileResponseDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.profile.ProfileUpdateDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.ProfileDTO.*;
 import com.afriklonnya.sfe.dev.backend.entities.Profile;
 import com.afriklonnya.sfe.dev.backend.services.v1.ProfileV1Service;
 import com.afriklonnya.sfe.dev.backend.specifications.ProfileSpecification;

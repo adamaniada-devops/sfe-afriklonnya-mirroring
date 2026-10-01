@@ -26,8 +26,8 @@ public class AuthDTO {
         private String email;
         private String phone;
         private UUID profileId;
-        private String profileName;          // bonus : utile côté client
-        private Set<String> permissions;     // ← AJOUT : noms des permissions
+        private String profileName;
+        private Set<String> permissions;
     }
 
     @Data
@@ -81,5 +81,25 @@ public class AuthDTO {
         private Boolean active;
         private String profileName;
         private Set<String> permissions;
+    }
+
+    /**
+     * Réponse de l'endpoint /v1/auth/check.
+     */
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class AuthCheckResponse {
+        private boolean authenticated;
+        private UUID userId;
+        private String username;
+        private String email;
+        private String phone;
+        private UUID profileId;
+        private String profileName;
+        private Set<String> permissions;
+        private Long expiresIn;      // secondes restantes avant expiration du token
+        private String reason;       // raison si authenticated = false
     }
 }

@@ -9,9 +9,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.afriklonnya.sfe.dev.backend.dtos.profile.ProfileCreateDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.profile.ProfileResponseDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.profile.ProfileUpdateDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.ProfileDTO.*;
 import com.afriklonnya.sfe.dev.backend.entities.Profile;
 import com.afriklonnya.sfe.dev.backend.entities.Permission;
 import com.afriklonnya.sfe.dev.backend.entities.Taxpayer;

@@ -6,7 +6,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.afriklonnya.sfe.dev.backend.dtos.stats.StatsResponse;
+import com.afriklonnya.sfe.dev.backend.dtos.StatsResponse;
 import com.afriklonnya.sfe.dev.backend.services.v1.StatsV1Service;
 
 @RestController

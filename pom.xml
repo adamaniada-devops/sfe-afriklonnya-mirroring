@@ -6,11 +6,6 @@
 
     <modelVersion>4.0.0</modelVersion>
 
-    <!-- 
-        ⚠️ Recommandation : pour Java 21, utilisez Spring Boot 3.2 ou supérieur.
-        La version 3.1.5 fonctionne mais n'est pas officiellement certifiée pour Java 21.
-        Si vous rencontrez d'autres erreurs, envisagez de passer à 3.2.5+.
-    -->
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
@@ -31,16 +26,18 @@
         <jsoup.version>1.16.2</jsoup.version>
         <modelmapper.version>3.2.0</modelmapper.version>
         <jjwt.version>0.12.3</jjwt.version>
-        <!-- Version explicite de Lombok (compatible Java 21) -->
         <lombok.version>1.18.36</lombok.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
-        <!-- NOUVEAU : force l'UTF-8 pour spring-boot:run -->
-        <spring-boot.run.jvmArguments>-Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8</spring-boot.run.jvmArguments>
+        <!-- ⚠️ Classe principale de l'application Spring Boot -->
+        <start-class>com.afriklonnya.sfe.dev.backend.Application</start-class>
 
-        <!-- NOUVEAU : force l'UTF-8 pour les tests -->
-        <argLine>-Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8</argLine>
+        <!-- Arguments JVM pour spring-boot:run : UTF-8 + UTC+0 -->
+        <spring-boot.run.jvmArguments>-Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -Duser.timezone=UTC</spring-boot.run.jvmArguments>
+
+        <!-- Arguments pour les tests (surefire) : UTF-8 + UTC+0 -->
+        <argLine>-Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -Duser.timezone=UTC</argLine>
     </properties>
 
     <dependencies>
@@ -168,18 +165,21 @@
             <scope>test</scope>
         </dependency>
         
+        <!-- PDF : HTML vers PDF -->
         <dependency>
             <groupId>com.openhtmltopdf</groupId>
             <artifactId>openhtmltopdf-pdfbox</artifactId>
             <version>1.0.10</version>
         </dependency>
         
+        <!-- QR Code -->
         <dependency>
             <groupId>com.google.zxing</groupId>
             <artifactId>javase</artifactId>
             <version>3.5.3</version>
         </dependency>
 
+        <!-- Port série (MCF) -->
         <dependency>
             <groupId>com.fazecast</groupId>
             <artifactId>jSerialComm</artifactId>
@@ -198,11 +198,7 @@
         <defaultGoal>spring-boot:run</defaultGoal>
         <finalName>afriklonnya-sfe-backend-${project.version}</finalName>
         <plugins>
-            <!-- 
-                Configuration du compilateur Java pour utiliser Lombok
-                comme processeur d'annotations. Sans cela, les getters/setters
-                et constructeurs générés par Lombok ne seront pas disponibles.
-            -->
+            <!-- Compilateur Java + Lombok -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
@@ -215,7 +211,6 @@
                             <artifactId>lombok</artifactId>
                             <version>${lombok.version}</version>
                         </path>
-                        <!-- Ajoutez ici d'autres processeurs si nécessaire -->
                     </annotationProcessorPaths>
                 </configuration>
             </plugin>
@@ -232,8 +227,8 @@
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
                 <configuration>
-                    <!-- NOUVEAU : force l'UTF-8 au lancement de l'application -->
-                    <jvmArguments>-Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8</jvmArguments>
+                    <!-- ⚠️ Indique explicitement la classe principale à Spring Boot -->
+                    <mainClass>${start-class}</mainClass>
                     <excludes>
                         <exclude>
                             <groupId>org.projectlombok</groupId>

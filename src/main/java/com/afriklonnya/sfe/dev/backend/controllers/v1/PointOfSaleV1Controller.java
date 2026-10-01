@@ -12,9 +12,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
-import com.afriklonnya.sfe.dev.backend.dtos.pointofsale.PointOfSaleCreateDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.pointofsale.PointOfSaleResponseDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.pointofsale.PointOfSaleUpdateDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.PointOfSaleDTO.*;
 import com.afriklonnya.sfe.dev.backend.entities.PointOfSale;
 import com.afriklonnya.sfe.dev.backend.services.v1.PointOfSaleV1Service;
 import com.afriklonnya.sfe.dev.backend.specifications.PointOfSaleSpecification;
@@ -32,32 +30,36 @@ public class PointOfSaleV1Controller {
 
     private final PointOfSaleV1Service pointOfSaleService;
 
+    // ══════════════════════════════════════════════════════════════
+    // CRUD
+    // ══════════════════════════════════════════════════════════════
+
     @PostMapping
     @Operation(summary = "Créer un point de vente")
     @PreAuthorize("hasAuthority('SFE_POINTOFSALE_CREATE')")
-    public ResponseEntity<PointOfSaleResponseDTO> createPointOfSale(@Valid @RequestBody PointOfSaleCreateDTO createDTO) {
+    public ResponseEntity<PointOfSaleResponseDTO> createPointOfSale(
+            @Valid @RequestBody PointOfSaleCreateDTO createDTO) {
         PointOfSaleResponseDTO response = pointOfSaleService.createPointOfSale(createDTO);
         return new ResponseEntity<>(response, HttpStatus.CREATED);
     }
 
     @GetMapping
-    @Operation(summary = "Lister tous les points de vente (paginé)")
+    @Operation(summary = "Lister les points de vente (paginé) — cloisonné par contribuable")
     @PreAuthorize("hasAuthority('SFE_POINTOFSALE_VIEW')")
     public ResponseEntity<Page<PointOfSaleResponseDTO>> getAllPointsOfSale(
             @RequestParam(required = false) String search,
             @RequestParam(required = false) String[] filter,
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size,
-            @RequestParam(required = false) String[] sort
-    ) {
+            @RequestParam(required = false) String[] sort) {
+
         Pageable pageable = CustomPageableUtils.buildPageable(page, size, sort);
         Map<String, Object> filters = CustomPageableUtils.parseFilters(filter);
         Specification<PointOfSale> spec = CustomPageableUtils.buildSpecification(
-                search,
-                filters,
-                PointOfSaleSpecification::build
-        );
-        Page<PointOfSaleResponseDTO> response = pointOfSaleService.getAllPointsOfSale(spec, pageable);
+                search, filters, PointOfSaleSpecification::build);
+        // NOTE : le filtrage par taxpayer est appliqué dans le service
+        Page<PointOfSaleResponseDTO> response =
+                pointOfSaleService.getAllPointsOfSale(spec, pageable);
         return ResponseEntity.ok(response);
     }
 
@@ -65,20 +67,19 @@ public class PointOfSaleV1Controller {
     @Operation(summary = "Récupérer un point de vente par ID")
     @PreAuthorize("hasAuthority('SFE_POINTOFSALE_VIEW')")
     public ResponseEntity<PointOfSaleResponseDTO> getPointOfSaleById(@PathVariable UUID id) {
-        PointOfSaleResponseDTO response = pointOfSaleService.getPointOfSaleById(id);
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(pointOfSaleService.getPointOfSaleById(id));
     }
 
     @PutMapping
     @Operation(summary = "Mettre à jour un point de vente")
     @PreAuthorize("hasAuthority('SFE_POINTOFSALE_UPDATE')")
-    public ResponseEntity<PointOfSaleResponseDTO> updatePointOfSale(@Valid @RequestBody PointOfSaleUpdateDTO updateDTO) {
-        PointOfSaleResponseDTO response = pointOfSaleService.updatePointOfSale(updateDTO);
-        return ResponseEntity.ok(response);
+    public ResponseEntity<PointOfSaleResponseDTO> updatePointOfSale(
+            @Valid @RequestBody PointOfSaleUpdateDTO updateDTO) {
+        return ResponseEntity.ok(pointOfSaleService.updatePointOfSale(updateDTO));
     }
 
     @DeleteMapping("/{id}")
-    @Operation(summary = "Supprimer un point de vente par ID")
+    @Operation(summary = "Supprimer un point de vente par ID (refusé si factures rattachées)")
     @PreAuthorize("hasAuthority('SFE_POINTOFSALE_DELETE')")
     public ResponseEntity<Void> deletePointOfSale(@PathVariable UUID id) {
         pointOfSaleService.deletePointOfSale(id);
@@ -86,10 +87,36 @@ public class PointOfSaleV1Controller {
     }
 
     @DeleteMapping("/bulk")
-    @Operation(summary = "Supprimer plusieurs points de vente par ID (en masse)")
+    @Operation(summary = "Supprimer plusieurs points de vente (refusé si l'un est utilisé)")
     @PreAuthorize("hasAuthority('SFE_POINTOFSALE_BULK_DELETE')")
     public ResponseEntity<Void> deletePointsOfSaleInBulk(@RequestBody List<UUID> ids) {
         pointOfSaleService.deletePointsOfSaleInBulk(ids);
         return ResponseEntity.noContent().build();
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    // ENDPOINTS POUR LE FRONT
+    // ══════════════════════════════════════════════════════════════
+
+    /**
+     * Liste simple (non paginée) des PDV actifs du contribuable connecté.
+     * Utile pour peupler les listes déroulantes côté front.
+     */
+    @GetMapping("/mine")
+    @Operation(summary = "Lister les PDV actifs du contribuable connecté (non paginé)")
+    @PreAuthorize("hasAuthority('SFE_POINTOFSALE_VIEW')")
+    public ResponseEntity<List<PointOfSaleResponseDTO>> getMyPointsOfSale() {
+        return ResponseEntity.ok(pointOfSaleService.getPointsOfSaleForCurrentTaxpayer());
+    }
+
+    /**
+     * PDV courant de l'utilisateur connecté — utilisé comme valeur par défaut
+     * lors de la création d'une facture.
+     */
+    @GetMapping("/me")
+    @Operation(summary = "Récupérer le point de vente courant de l'utilisateur connecté")
+    @PreAuthorize("hasAuthority('SFE_POINTOFSALE_VIEW')")
+    public ResponseEntity<PointOfSaleResponseDTO> getCurrentUserPointOfSale() {
+        return ResponseEntity.ok(pointOfSaleService.getCurrentUserPointOfSale());
     }
 }

@@ -12,9 +12,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
-import com.afriklonnya.sfe.dev.backend.dtos.customer.CustomerCreateDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.customer.CustomerResponseDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.customer.CustomerUpdateDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.CustomerDTO.*;
 import com.afriklonnya.sfe.dev.backend.entities.Customer;
 import com.afriklonnya.sfe.dev.backend.services.v1.CustomerV1Service;
 import com.afriklonnya.sfe.dev.backend.specifications.CustomerSpecification;

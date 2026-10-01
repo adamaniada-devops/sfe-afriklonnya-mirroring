@@ -13,13 +13,13 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
-import com.afriklonnya.sfe.dev.backend.dtos.customer.CustomerResponseDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.CustomerDTO.CustomerResponseDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.InvoiceLineDTO.InvoiceLineResponseDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.InvoiceLineDTO.InvoiceLineUpdateDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.pointofsale.PointOfSaleResponseDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.taxgroup.TaxGroupResponseDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.PointOfSaleDTO.PointOfSaleResponseDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.TaxGroupDTO.TaxGroupResponseDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.TaxpayerDTO.TaxpayerResponseDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.withholdingtaxgroup.WithholdingTaxGroupResponseDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.WithholdingTaxGroupDTO.WithholdingTaxGroupResponseDTO;
 import com.afriklonnya.sfe.dev.backend.entities.embeddables.SecurityElements;
 import com.afriklonnya.sfe.dev.backend.entities.embeddables.SystemInfo;
 import com.afriklonnya.sfe.dev.backend.enums.AvoirNature;

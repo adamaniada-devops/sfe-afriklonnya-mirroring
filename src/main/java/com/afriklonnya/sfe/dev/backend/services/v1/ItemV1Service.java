@@ -1,7 +1,7 @@
 package com.afriklonnya.sfe.dev.backend.services.v1;
 
 import com.afriklonnya.sfe.dev.backend.dtos.ItemDTO.*;
-import com.afriklonnya.sfe.dev.backend.dtos.taxgroup.TaxGroupResponseDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.TaxGroupDTO.TaxGroupResponseDTO;
 import com.afriklonnya.sfe.dev.backend.entities.Item;
 import com.afriklonnya.sfe.dev.backend.entities.TaxGroup;
 import com.afriklonnya.sfe.dev.backend.entities.Taxpayer;

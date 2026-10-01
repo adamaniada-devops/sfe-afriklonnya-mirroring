@@ -10,7 +10,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
-import com.afriklonnya.sfe.dev.backend.dtos.taxgroup.TaxGroupResponseDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.TaxGroupDTO.TaxGroupResponseDTO;
 import com.afriklonnya.sfe.dev.backend.enums.ItemType;
 
 import java.math.BigDecimal;

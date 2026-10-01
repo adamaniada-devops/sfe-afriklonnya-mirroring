@@ -1,20 +1,21 @@
 package com.afriklonnya.sfe.dev.backend.services.v1;
 
-import com.afriklonnya.sfe.dev.backend.dtos.customer.CustomerResponseDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.CustomerDTO.CustomerResponseDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.ElectronicJournalDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.InvoiceDTO.*;
 import com.afriklonnya.sfe.dev.backend.dtos.InvoiceLineDTO.InvoiceLineResponseDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.InvoiceLineDTO.InvoiceLineUpdateDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.pointofsale.PointOfSaleResponseDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.taxgroup.TaxGroupResponseDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.PointOfSaleDTO.PointOfSaleResponseDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.TaxGroupDTO.TaxGroupResponseDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.TaxpayerDTO.TaxpayerResponseDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.withholdingtaxgroup.WithholdingTaxGroupResponseDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.WithholdingTaxGroupDTO.WithholdingTaxGroupResponseDTO;
 import com.afriklonnya.sfe.dev.backend.entities.*;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceStatus;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceType;
 import com.afriklonnya.sfe.dev.backend.enums.ItemType;
 import com.afriklonnya.sfe.dev.backend.repositories.*;
 import com.afriklonnya.sfe.dev.backend.services.InvoiceCalculationService;
+import com.afriklonnya.sfe.dev.backend.utils.IpUtils;
 import com.afriklonnya.sfe.dev.backend.utils.UserUtils;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityNotFoundException;
@@ -63,21 +64,12 @@ public class InvoiceV1Service {
 
     // ==================== MÉTHODES UTILITAIRES POUR LE STOCK ====================
 
-    /**
-     * Vérifie si l'article est un bien physique (impacte le stock).
-     * Les services (LOCSER, IMPSER) n'affectent pas le stock.
-     */
     private boolean isPhysicalGood(Item item) {
         if (item == null) return false;
         ItemType type = item.getItemType();
         return type == ItemType.LOCBIE || type == ItemType.IMPBIE;
     }
 
-    /**
-     * Applique l'impact d'une liste de lignes sur le stock.
-     * Pour une vente : on retire du stock.
-     * Pour un avoir : on ajoute au stock (retour).
-     */
     private void applyStockImpact(List<InvoiceLine> lines, InvoiceType invoiceType, String invoiceNumber) {
         boolean isAvoir = invoiceType == InvoiceType.FA || invoiceType == InvoiceType.EA;
 
@@ -114,9 +106,6 @@ public class InvoiceV1Service {
         }
     }
 
-    /**
-     * Annule l'impact d'une liste de lignes sur le stock (opération inverse).
-     */
     private void revertStockImpact(List<InvoiceLine> lines, InvoiceType invoiceType, String invoiceNumber) {
         boolean isAvoir = invoiceType == InvoiceType.FA || invoiceType == InvoiceType.EA;
 
@@ -142,9 +131,6 @@ public class InvoiceV1Service {
         }
     }
 
-    /**
-     * Annule l'impact d'une facture entière sur le stock.
-     */
     private void revertStockImpact(Invoice invoice) {
         if (invoice.getLines() == null || invoice.getLines().isEmpty()) return;
         revertStockImpact(invoice.getLines(), invoice.getInvoiceType(), invoice.getInvoiceNumber());
@@ -152,39 +138,19 @@ public class InvoiceV1Service {
 
     // ==================== CREATE ====================
 
-    /**
-     * Crée une facture complète : en-tête + lignes + paiements + commentaires.
-     * <p>
-     * ⭐ ORDRE CRITIQUE DES OPÉRATIONS :
-     * <ol>
-     *   <li>Construire l'en-tête et les collections EN MÉMOIRE (sans save).</li>
-     *   <li>Calculer TOUS les montants via {@link InvoiceCalculationService}
-     *       — indispensable car {@code InvoiceLine.@PrePersist.validate()}
-     *       exige que {@code lineAmountHT}, {@code lineAmountTTC} et {@code vatAmount}
-     *       soient renseignés.</li>
-     *   <li>Valider les montants métier.</li>
-     *   <li>Persister une seule fois (cascade ALL sur les collections).</li>
-     *   <li>Appliquer l'impact stock APRÈS le save (même transaction → rollback atomique).</li>
-     * </ol>
-     */
     @Transactional
     public InvoiceResponseDTO createInvoice(InvoiceCreateDTO createDTO) {
-        // 1. Récupérer l'ID du contribuable de l'utilisateur connecté
         UUID taxpayerId = userUtils.getCurrentUserTaxpayerId();
         if (taxpayerId == null) {
             throw new IllegalStateException("Aucun contribuable associé à l'utilisateur connecté");
         }
 
-        // 2. Récupérer le point de vente par défaut
         PointOfSale pointOfSale = getDefaultPointOfSaleForTaxpayer(taxpayerId);
-
-        // 3. Récupérer les entités liées
         Taxpayer taxpayer = findTaxpayer(taxpayerId);
         Customer customer = findCustomer(createDTO.getCustomerId());
         WithholdingTaxGroup psvbGroup = findWithholdingTaxGroup(createDTO.getPsvbGroupId());
         TaxGroup taxGroup = createDTO.getTaxGroupId() != null ? findTaxGroup(createDTO.getTaxGroupId()) : null;
 
-        // 4. Construire l'en-tête EN MÉMOIRE (⚠️ plus de save ici)
         final Invoice invoice;
         if (createDTO.isDuplicate()) {
             invoice = buildDuplicateHeader(createDTO, taxpayer, pointOfSale, customer, taxGroup, psvbGroup);
@@ -192,7 +158,6 @@ public class InvoiceV1Service {
             invoice = buildNewInvoiceHeader(createDTO, taxpayer, pointOfSale, customer, taxGroup, psvbGroup);
         }
 
-        // 5. Construire les LIGNES EN MÉMOIRE (⚠️ plus de saveAll ici)
         List<InvoiceLine> lines = new ArrayList<>();
         if (createDTO.getLines() != null && !createDTO.getLines().isEmpty()) {
             lines = createDTO.getLines().stream()
@@ -201,7 +166,6 @@ public class InvoiceV1Service {
             invoice.setLines(lines);
         }
 
-        // 5bis. Construire les PAIEMENTS EN MÉMOIRE
         if (createDTO.getPayments() != null && !createDTO.getPayments().isEmpty()) {
             List<Payment> payments = createDTO.getPayments().stream()
                     .map(payDTO -> mapToPayment(payDTO, invoice))
@@ -209,7 +173,6 @@ public class InvoiceV1Service {
             invoice.setPayments(payments);
         }
 
-        // 5ter. Construire les COMMENTAIRES EN MÉMOIRE
         if (createDTO.getComments() != null && !createDTO.getComments().isEmpty()) {
             List<CommentLine> comments = createDTO.getComments().stream()
                     .map(comDTO -> mapToCommentLine(comDTO, invoice))
@@ -217,25 +180,21 @@ public class InvoiceV1Service {
             invoice.setComments(comments);
         }
 
-        // 6. ⭐ CALCUL DES MONTANTS — AVANT toute persistance
         Invoice calculatedInvoice = calculationService.calculateInvoice(invoice);
-
-        // 7. Validation métier (exigences 2.24, 2.25)
         validateInvoiceAmounts(calculatedInvoice);
 
-        // 8. ⭐ PERSISTANCE UNIQUE — cascade ALL sur lines/payments/comments
         Invoice savedInvoice = invoiceRepository.save(calculatedInvoice);
 
-        // 9. Impact STOCK après save (dans la même transaction → rollback atomique)
         if (!lines.isEmpty()) {
             applyStockImpact(lines, savedInvoice.getInvoiceType(), savedInvoice.getInvoiceNumber());
         }
 
-        // 10. Journalisation
+        // ─── Journalisation ───
         String userId = userUtils.getCurrentUserUsername();
-        String clientIp = userUtils.getCurrentUserIp();
+        // ✅ IP récupérée via la source unique IpUtils
+        String clientIp = IpUtils.getClientIp();
 
-        journalService.logEventAsync(ElectronicJournalDTO.EventContext.builder()
+        journalService.logEvent(ElectronicJournalDTO.EventContext.builder()
                 .userId(userId != null ? userId : "system")
                 .eventType("CREATE_INVOICE")
                 .entityType("INVOICE")
@@ -243,27 +202,13 @@ public class InvoiceV1Service {
                 .snapshot(savedInvoice)
                 .invoiceNumber(savedInvoice.getInvoiceNumber())
                 .securityHash(null)
-                .sourceIp(clientIp != null ? clientIp : "unknown")
+                .sourceIp(clientIp)
                 .additionalInfo("Facture créée en brouillon (PENDING_SIGNATURE)")
                 .build());
 
         return mapToResponseDTO(savedInvoice);
     }
 
-    /**
-     * Construit l'en-tête d'une NOUVELLE facture EN MÉMOIRE (pas de save).
-     * Le save est effectué une seule fois dans {@link #createInvoice} après calcul.
-     * <p>
-     * ⭐ ORDRE CRITIQUE dans cette méthode :
-     * <ol>
-     *   <li>Acquérir le verrou consultatif PostgreSQL (sérialise les créations
-     *       concurrentes pour le même couple type/année).</li>
-     *   <li>Forcer un flush() pour que les INSERT en attente de la transaction
-     *       courante soient visibles par la requête native qui suit.</li>
-     *   <li>Calculer le numéro via {@link InvoiceRepository#findLastInvoiceNumberByPrefixAndYear}
-     *       (native query — bypass @Where pour voir les soft-deleted).</li>
-     * </ol>
-     */
     private Invoice buildNewInvoiceHeader(InvoiceCreateDTO dto,
                                           Taxpayer taxpayer,
                                           PointOfSale pointOfSale,
@@ -271,30 +216,20 @@ public class InvoiceV1Service {
                                           TaxGroup taxGroup,
                                           WithholdingTaxGroup psvbGroup) {
 
-        // 1. Verrou consultatif transactionnel sur (type, année)
-        //    Doit être le PREMIER appel JPA/SQL de la transaction pour être efficace.
         String lockKey = dto.getInvoiceType().getCode() + "_" + dto.getYear();
         entityManager.createNativeQuery("SELECT pg_advisory_xact_lock(hashtext(:key))")
                 .setParameter("key", lockKey)
                 .getSingleResult();
 
-        // 2. ⭐ Flush : force les INSERT en attente à partir vers la DB pour que
-        //    la requête native du compteur les voie (utile si createInvoice est
-        //    appelée plusieurs fois dans la même transaction, cas des batchs).
         entityManager.flush();
 
-        // 3. Calcul du prochain numéro (native query, bypass @Where)
         String number = computeNextInvoiceNumber(dto.getInvoiceType(), dto.getYear());
 
-        // 4. Construction de l'entité en mémoire
         Invoice invoice = buildBaseInvoice(dto, taxpayer, pointOfSale, customer, taxGroup, psvbGroup);
         invoice.setInvoiceNumber(number);
-        return invoice;   // ⚠️ PAS de save ici
+        return invoice;
     }
 
-    /**
-     * Construit l'en-tête d'un DUPLICATA EN MÉMOIRE (pas de save).
-     */
     private Invoice buildDuplicateHeader(InvoiceCreateDTO dto,
                                          Taxpayer taxpayer,
                                          PointOfSale pointOfSale,
@@ -312,21 +247,9 @@ public class InvoiceV1Service {
         Invoice invoice = buildBaseInvoice(dto, taxpayer, pointOfSale, customer, taxGroup, psvbGroup);
         invoice.setInvoiceNumber(original.getInvoiceNumber());
         invoice.setYear(original.getYear());
-        return invoice;   // ⚠️ PAS de save
+        return invoice;
     }
 
-    /**
-     * Construit l'entité Invoice de base depuis le DTO.
-     * <p>
-     * ⭐ IMPORTANT : on VIDE explicitement les collections après le mapping
-     * ModelMapper, car celui-ci attache par défaut les collections du DTO
-     * ({@code lines}, {@code payments}, {@code comments}) — or ces lignes
-     * n'ont PAS encore leurs montants calculés, et le cascade ALL ferait
-     * exploser {@code @PrePersist.validate()} au premier save().
-     * <p>
-     * Les collections sont construites EXPLICITEMENT dans {@link #createInvoice}
-     * après le calcul des montants.
-     */
     private Invoice buildBaseInvoice(InvoiceCreateDTO dto,
                                      Taxpayer taxpayer,
                                      PointOfSale pointOfSale,
@@ -335,18 +258,15 @@ public class InvoiceV1Service {
                                      WithholdingTaxGroup psvbGroup) {
         Invoice invoice = modelMapper.map(dto, Invoice.class);
 
-        // ⭐ CRUCIAL : vider les collections mappées par ModelMapper.
         invoice.setLines(new ArrayList<>());
         invoice.setPayments(new ArrayList<>());
         invoice.setComments(new ArrayList<>());
 
-        // Opérateur
         String operatorFullName = userUtils.getCurrentUserFullName();
         if (operatorFullName != null) {
             invoice.setOperatorName(operatorFullName);
         }
 
-        // Associations
         invoice.setTaxpayer(taxpayer);
         invoice.setPointOfSale(pointOfSale);
         invoice.setCustomer(customer);
@@ -355,7 +275,6 @@ public class InvoiceV1Service {
             invoice.setTaxGroup(taxGroup);
         }
 
-        // Dates et statut par défaut
         if (invoice.getIssueDateTime() == null) {
             invoice.setIssueDateTime(LocalDateTime.now());
         }
@@ -368,24 +287,9 @@ public class InvoiceV1Service {
 
     // ==================== GÉNÉRATION DE NUMÉRO ====================
 
-    /**
-     * Calcule le prochain numéro de facture pour un couple (type, année).
-     * <p>
-     * ⭐ Utilise une requête NATIVE (bypass @Where) car :
-     * <ul>
-     *   <li>La contrainte UNIQUE (invoice_number, year) est posée sur la table
-     *       physique et s'applique aussi aux factures soft-deleted.</li>
-     *   <li>Le filtre @Where(is_deleted = false) de l'entité Invoice masquerait
-     *       ces numéros déjà consommés et provoquerait une réutilisation → conflit.</li>
-     * </ul>
-     * <p>
-     * ⚠️ Le verrou consultatif (pg_advisory_xact_lock) DOIT avoir été acquis
-     * AVANT l'appel à cette méthode, dans la même transaction.
-     */
     private String computeNextInvoiceNumber(InvoiceType type, Integer year) {
         String prefix = type.getCode() + "-" + year + "-";
 
-        // ⭐ Force le flush des INSERTs en attente pour que la requête native les voie.
         entityManager.flush();
 
         Optional<String> lastNumber = invoiceRepository
@@ -425,12 +329,6 @@ public class InvoiceV1Service {
 
     // ==================== UPDATE ====================
 
-    /**
-     * Met à jour une facture existante.
-     * <p>
-     * ⭐ ORDRE CRITIQUE : les nouvelles lignes doivent être CONSTRUITES puis
-     * CALCULÉES avant tout save (même contrainte que pour la création).
-     */
     @Transactional
     public InvoiceResponseDTO updateInvoice(InvoiceUpdateDTO updateDTO) {
         Objects.requireNonNull(updateDTO, "InvoiceUpdateDTO cannot be null");
@@ -447,7 +345,6 @@ public class InvoiceV1Service {
 
         boolean hasChanges = false;
 
-        // --- Mise à jour des champs simples ---
         if (updateDTO.getPriceMode() != null && !updateDTO.getPriceMode().equals(existing.getPriceMode())) {
             existing.setPriceMode(updateDTO.getPriceMode());
             hasChanges = true;
@@ -489,7 +386,6 @@ public class InvoiceV1Service {
             hasChanges = true;
         }
 
-        // --- Associations ---
         if (updateDTO.getCustomerId() != null) {
             existing.setCustomer(findCustomer(updateDTO.getCustomerId()));
             hasChanges = true;
@@ -506,32 +402,24 @@ public class InvoiceV1Service {
             hasChanges = true;
         }
 
-        // ==================== GESTION DES COLLECTIONS AVEC STOCK ====================
-
-        // --- Lignes (remplacement complet) ---
         if (updateDTO.getLines() != null) {
             List<InvoiceLine> oldLines = new ArrayList<>(existing.getLines());
 
-            // 1. Annuler l'impact stock des anciennes lignes (AVANT suppression)
             if (!oldLines.isEmpty()) {
                 revertStockImpact(oldLines, existing.getInvoiceType(), existing.getInvoiceNumber());
                 List<UUID> oldIds = oldLines.stream().map(InvoiceLine::getId).collect(Collectors.toList());
                 invoiceLineRepository.softDeleteAllById(oldIds);
             }
 
-            // 2. ⭐ Construire les NOUVELLES lignes EN MÉMOIRE (pas de saveAll)
             List<InvoiceLine> newLines = updateDTO.getLines().stream()
                     .map(lineDTO -> mapToInvoiceLine(lineDTO, existing))
                     .collect(Collectors.toList());
 
-            // 3. Remplacer la collection en mémoire
             existing.getLines().clear();
             existing.getLines().addAll(newLines);
 
-            // 4. ⭐ Calculer les montants AVANT tout save
             calculationService.calculateInvoice(existing);
 
-            // 5. Impact stock
             if (!newLines.isEmpty()) {
                 applyStockImpact(newLines, existing.getInvoiceType(), existing.getInvoiceNumber());
             }
@@ -539,7 +427,6 @@ public class InvoiceV1Service {
             hasChanges = true;
         }
 
-        // --- Paiements (remplacement) ---
         if (updateDTO.getPayments() != null) {
             if (!existing.getPayments().isEmpty()) {
                 paymentRepository.softDeleteAllById(
@@ -552,7 +439,6 @@ public class InvoiceV1Service {
             hasChanges = true;
         }
 
-        // --- Commentaires (remplacement) ---
         if (updateDTO.getComments() != null) {
             if (!existing.getComments().isEmpty()) {
                 commentLineRepository.softDeleteAllById(
@@ -565,7 +451,6 @@ public class InvoiceV1Service {
             hasChanges = true;
         }
 
-        // --- Sauvegarde et recalcul si modifications ---
         Invoice invoiceToReturn = existing;
 
         if (hasChanges) {
@@ -612,18 +497,10 @@ public class InvoiceV1Service {
                 .orElseThrow(() -> new EntityNotFoundException("WithholdingTaxGroup not found: " + id));
     }
 
-    /**
-     * Mappe un DTO de création de ligne vers une entité InvoiceLine,
-     * en récupérant le taux de TVA depuis l'article ou le groupe de taxe si non fourni.
-     * <p>
-     * ⚠️ Les montants (lineAmountHT, lineAmountTTC, vatAmount) ne sont PAS calculés ici :
-     * cela sera fait par {@link InvoiceCalculationService#calculateInvoice}.
-     */
     private InvoiceLine mapToInvoiceLine(InvoiceLineCreateDTOInInvoiceDTO dto, Invoice invoice) {
         InvoiceLine line = modelMapper.map(dto, InvoiceLine.class);
         line.setInvoice(invoice);
 
-        // Si un item est référencé, on peut en extraire le taux de TVA par défaut
         if (dto.getItemId() != null) {
             Item item = itemRepository.findById(dto.getItemId()).orElse(null);
             if (item != null) {
@@ -634,12 +511,10 @@ public class InvoiceV1Service {
             }
         }
 
-        // Si le taux de TVA est toujours null, on prend celui du groupe de taxe de la facture
         if (line.getVatRate() == null && invoice.getTaxGroup() != null) {
             line.setVatRate(invoice.getTaxGroup().getVatRate());
         }
 
-        // Si toujours null, on lève une exception
         if (line.getVatRate() == null) {
             throw new IllegalStateException("Le taux de TVA est obligatoire pour chaque ligne de facture. " +
                     "Veuillez fournir un taux via le DTO, l'article ou le groupe de taxe de la facture.");
@@ -678,9 +553,6 @@ public class InvoiceV1Service {
         return comment;
     }
 
-    /**
-     * Validation des montants conformément aux exigences 2.24 et 2.25.
-     */
     private void validateInvoiceAmounts(Invoice invoice) {
         if (invoice.getTotalTTC() == null || invoice.getTotalTTC().compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalStateException("Exigence 2.24 : Le montant total TTC doit être strictement positif.");

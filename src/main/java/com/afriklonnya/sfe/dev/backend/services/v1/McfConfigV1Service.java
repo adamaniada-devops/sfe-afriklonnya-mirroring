@@ -11,9 +11,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import com.afriklonnya.sfe.dev.backend.dtos.mcfconfig.McfConfigCreateDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.mcfconfig.McfConfigResponseDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.mcfconfig.McfConfigUpdateDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.McfConfigDTO.*;
 import com.afriklonnya.sfe.dev.backend.entities.McfConfig;
 import com.afriklonnya.sfe.dev.backend.entities.Taxpayer;
 import com.afriklonnya.sfe.dev.backend.repositories.McfConfigRepository;

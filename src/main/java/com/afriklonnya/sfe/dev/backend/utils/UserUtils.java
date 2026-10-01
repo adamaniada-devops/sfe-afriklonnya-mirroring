@@ -12,7 +12,12 @@ import org.springframework.stereotype.Component;
 import java.util.UUID;
 
 /**
- * Utilitaire pour récupérer les informations de l'utilisateur authentifié
+ * Utilitaire pour récupérer les informations de l'utilisateur authentifié.
+ *
+ * <p><b>IP client</b> : depuis la correction, {@link #getCurrentUserIp()} ne
+ * renvoie plus {@code "unknown"} ni {@code null}. Il délègue à
+ * {@link IpUtils#getClientIp()} lorsque le {@link ThreadLocal} n'a pas été
+ * alimenté (ou l'a été avec une valeur inexploitable).</p>
  */
 @Slf4j
 @Component
@@ -22,12 +27,16 @@ public class UserUtils {
     private final UserRepository userRepository;
 
     /**
-     * ThreadLocal pour stocker l'adresse IP de la requête courante
+     * ThreadLocal pour stocker l'adresse IP de la requête courante.
+     *
+     * <p>Conservé pour compatibilité avec le filtre existant. Toutefois,
+     * {@link #getCurrentUserIp()} n'en dépend plus : il tombe sur
+     * {@link IpUtils#getClientIp()} si la valeur est absente ou non exploitable.</p>
      */
     private static final ThreadLocal<String> currentIpHolder = new ThreadLocal<>();
 
     /**
-     * Récupère l'ID de l'utilisateur courant
+     * Récupère l'ID de l'utilisateur courant.
      */
     public static UUID getCurrentUserId() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
@@ -38,7 +47,7 @@ public class UserUtils {
     }
 
     /**
-     * Récupère l'utilisateur courant complet
+     * Récupère l'utilisateur courant complet.
      */
     public User getCurrentUser() {
         UUID userId = getCurrentUserId();
@@ -49,7 +58,7 @@ public class UserUtils {
     }
 
     /**
-     * Récupère le nom d'utilisateur (username) de l'utilisateur courant
+     * Récupère le nom d'utilisateur (username) de l'utilisateur courant.
      */
     public String getCurrentUserUsername() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
@@ -60,7 +69,7 @@ public class UserUtils {
     }
 
     /**
-     * Récupère le nom complet (Prénom NOM) de l'utilisateur courant
+     * Récupère le nom complet (Prénom NOM) de l'utilisateur courant.
      */
     public String getCurrentUserFullName() {
         UUID userId = getCurrentUserId();
@@ -87,7 +96,7 @@ public class UserUtils {
     }
 
     /**
-     * Récupère le prénom de l'utilisateur courant
+     * Récupère le prénom de l'utilisateur courant.
      */
     public String getCurrentUserFirstName() {
         UUID userId = getCurrentUserId();
@@ -101,7 +110,7 @@ public class UserUtils {
     }
 
     /**
-     * Récupère le nom de l'utilisateur courant
+     * Récupère le nom de l'utilisateur courant.
      */
     public String getCurrentUserLastName() {
         UUID userId = getCurrentUserId();
@@ -118,12 +127,7 @@ public class UserUtils {
     /**
      * Récupère l'ID du Taxpayer associé à l'utilisateur courant.
      *
-     * ⚠ CORRECTION : on ne charge plus User → Profile → Taxpayer via des
-     * proxies LAZY. On exécute une requête scalaire qui ramène directement
-     * l'UUID du taxpayer. Aucun proxy Hibernate n'est créé, donc aucune
-     * LazyInitializationException possible même hors transaction.
-     *
-     * @return l'UUID du taxpayer, ou null si l'utilisateur n'en a pas.
+     * <p>Requête scalaire (pas de proxy LAZY) → pas de LazyInitializationException.</p>
      */
     public UUID getCurrentUserTaxpayerId() {
         UUID userId = getCurrentUserId();
@@ -135,13 +139,43 @@ public class UserUtils {
 
     /**
      * Récupère l'adresse IP de la requête courante.
+     *
+     * <p><b>Ne renvoie jamais {@code null} ni {@code "unknown"}.</b></p>
+     *
+     * <p>Ordre de résolution :</p>
+     * <ol>
+     *   <li>Valeur posée par le filtre HTTP dans {@link #currentIpHolder}
+     *       — uniquement si elle est exploitable (ni vide, ni {@code "unknown"}).</li>
+     *   <li>Sinon, extraction directe depuis la requête HTTP courante via
+     *       {@link IpUtils#getClientIp()} (lit {@code X-Forwarded-For},
+     *       {@code X-Real-IP}, etc.).</li>
+     *   <li>En dernier recours (hors contexte HTTP, ex. thread {@code @Async}),
+     *       {@link IpUtils#UNKNOWN_IP} = {@code "0.0.0.0"}.</li>
+     * </ol>
+     *
+     * <p>⚠️ À appeler <b>avant</b> tout basculement {@code @Async} : le
+     * {@code ThreadLocal} et le contexte de requête ne sont pas propagés aux
+     * threads asynchrones. Le service {@code ElectronicJournalV1Service}
+     * capture déjà l'IP dans {@code EventContext} avant la bascule.</p>
      */
     public String getCurrentUserIp() {
-        return currentIpHolder.get();
+        // 1. Valeur posée par le filtre (si exploitable)
+        String fromHolder = currentIpHolder.get();
+        if (IpUtils.isUsable(fromHolder)) {
+            return fromHolder;
+        }
+
+        // 2. Extraction directe depuis la requête HTTP en cours
+        return IpUtils.getClientIp();
     }
 
     /**
      * Définit l'adresse IP de la requête courante (à appeler dans un filtre).
+     *
+     * <p>Optionnel : {@link #getCurrentUserIp()} sait désormais se débrouiller
+     * seule via {@link IpUtils#getClientIp()}. Cette méthode reste utile si
+     * le filtre souhaite forcer une valeur normalisée en amont (ex. après
+     * avoir résolu une IP custom).</p>
      */
     public static void setCurrentIp(String ip) {
         currentIpHolder.set(ip);

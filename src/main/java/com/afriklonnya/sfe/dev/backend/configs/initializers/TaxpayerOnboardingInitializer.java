@@ -11,6 +11,8 @@ import com.afriklonnya.sfe.dev.backend.enums.StockMovementType;
 import com.afriklonnya.sfe.dev.backend.repositories.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
@@ -27,23 +29,50 @@ import java.util.stream.IntStream;
 /**
  * Onboarding complet d'un contribuable.
  *
- * CORRECTIFS v2 :
- *  - Vérification IFU + RCCM avant création (évite conflit unique RCCM)
- *  - Re-fetch systématique du taxpayer managé avant chaque sous-initialisation
- *  - REQUIRES_NEW sur chaque sous-étape (isolation transactionnelle)
- *  - Try/catch par étape (une erreur n'abort pas tout)
- *  - saveAndFlush pour forcer le flush immédiat
+ * <p><b>CORRECTIFS v2</b> :</p>
+ * <ul>
+ *   <li>Vérification IFU + RCCM avant création (évite conflit unique RCCM)</li>
+ *   <li>Re-fetch systématique du taxpayer managé avant chaque sous-initialisation</li>
+ *   <li>Try/catch par étape (une erreur n'abort pas tout)</li>
+ *   <li>saveAndFlush pour forcer le flush immédiat</li>
+ * </ul>
  *
- * CORRECTIFS v3 :
- *  - Initialisation de 3 factures seed via une boucle (SEED-001 .. SEED-003)
- *  - Aucune variable invoice1/invoice2/invoice3
- *  - Calcul des totaux par stream().reduce() au lieu d'accumulateurs mutables
+ * <p><b>CORRECTIFS v3</b> :</p>
+ * <ul>
+ *   <li>Calcul des totaux par stream().reduce() au lieu d'accumulateurs mutables</li>
+ * </ul>
  *
- * CORRECTIFS v4 :
- *  - 10 factures seed (TEST_SEED-001 .. TEST_SEED-010)
- *  - Chaque facture utilise des articles DIFFÉRENTS (combinaisons variées)
- *  - Nombre de lignes variable (1 à 4) et quantités variées
- *  - Templates déclaratifs (InvoiceSeed / LineSeed) au lieu d'une boucle naïve
+ * <p><b>CORRECTIFS v4</b> :</p>
+ * <ul>
+ *   <li>10 factures seed (TEST_SEED-001 .. TEST_SEED-010)</li>
+ *   <li>Chaque facture utilise des articles DIFFÉRENTS (combinaisons variées)</li>
+ *   <li>Templates déclaratifs (InvoiceSeed / LineSeed)</li>
+ * </ul>
+ *
+ * <p><b>CORRECTIFS v5 (critique)</b> :</p>
+ * <ul>
+ *   <li><b>Self-injection Spring</b> : sans ce proxy, les appels internes
+ *       {@code this.initializeXxx()} ne passent PAS par l'infrastructure AOP
+ *       et la propagation {@link Propagation#REQUIRES_NEW} est silencieusement
+ *       ignorée. Résultat : une exception dans une sous-étape marquait la
+ *       transaction racine en rollback-only et TOUTES les étapes suivantes
+ *       échouaient avec « Transaction marked as rollback-only ».</li>
+ *   <li>Méthodes {@code protected} → {@code public} (Spring AOP n'instrumente
+ *       pas les méthodes non-publiques par défaut).</li>
+ *   <li>Plus de nom de profil hardcodé ({@code SUPER_ADMIN_AFRIK_LONNYA_SA}).</li>
+ *   <li>{@code SEED_INVOICE_COUNT} dérivé de la taille de la liste (source unique
+ *       de vérité).</li>
+ *   <li>Rotation multi-PDV des factures seed + tri déterministe des articles
+ *       par {@code itemCode}.</li>
+ *   <li>Suppression de {@code invoiceLineRepository} (jamais utilisé).</li>
+ * </ul>
+ *
+ * <p><b>CORRECTIFS v6</b> :</p>
+ * <ul>
+ *   <li>Exclusion de certaines permissions sensibles du profil
+ *       {@code SUPER_ADMIN_<TRADE_NAME>} : permissions, contribuables et licences.
+ *       Ces opérations restent réservées au profil global SUPER_ADMIN_GLOBAL.</li>
+ * </ul>
  */
 @Component
 @RequiredArgsConstructor
@@ -64,20 +93,54 @@ public class TaxpayerOnboardingInitializer {
     private final ItemRepository itemRepository;
     private final StockMovementRepository stockMovementRepository;
     private final InvoiceRepository invoiceRepository;
-    private final InvoiceLineRepository invoiceLineRepository;
     private final PasswordEncoder passwordEncoder;
 
-    private static final String DEFAULT_IFU = "00047298G";
-    private static final String DEFAULT_RCCM = "BF OUA 2024 B 1234";
-    private static final String FALLBACK_RCCM = "BF OUA 2026 B 8888";
-    private static final String SUPER_ADMIN_PREFIX = "SUPER_ADMIN_";
-    private static final String DEFAULT_CURRENCY = "XOF";
+    /**
+     * Auto-injection du proxy Spring.
+     *
+     * <p>Sans ce proxy, un appel {@code this.initializeXxx()} contourne
+     * l'infrastructure AOP et la propagation {@code REQUIRES_NEW} n'est
+     * JAMAIS appliquée. Voir {@code ElectronicJournalV1Service} pour le
+     * même pattern sur {@code @Async}.</p>
+     */
+    @Lazy
+    @Autowired
+    private TaxpayerOnboardingInitializer self;
 
-    /** Nombre de factures seed à créer. */
-    private static final int SEED_INVOICE_COUNT = 10;
+    // ══════════════════════════════════════════════════════════════
+    // Constantes
+    // ══════════════════════════════════════════════════════════════
 
-    /** Préfixe des numéros de factures de test. */
+    private static final String DEFAULT_IFU         = "00047298G";
+    private static final String DEFAULT_RCCM        = "BF OUA 2024 B 1234";
+    private static final String FALLBACK_RCCM       = "BF OUA 2026 B 8888";
+    private static final String SUPER_ADMIN_PREFIX  = "SUPER_ADMIN_";
+    private static final String DEFAULT_CURRENCY    = "XOF";
     private static final String SEED_INVOICE_PREFIX = "TEST_SEED";
+
+    /**
+     * Permissions qui ne doivent PAS être attribuées au profil
+     * {@code SUPER_ADMIN_<TRADE_NAME>} d'un contribuable.
+     *
+     * <p>Ces opérations restent réservées au profil global
+     * {@code SUPER_ADMIN_GLOBAL} afin de préserver l'étanchéité
+     * multi-tenant (création/suppression de permissions, de contribuables
+     * et de licences).</p>
+     */
+    private static final Set<String> EXCLUDED_PERMISSIONS = Set.of(
+            "SFE_PERMISSION_CREATE",
+            "SFE_PERMISSION_UPDATE",
+            "SFE_PERMISSION_DELETE",
+            "SFE_PERMISSION_BULK_DELETE",
+            "SFE_TAXPAYER_CREATE",
+            "SFE_TAXPAYER_UPDATE",
+            "SFE_TAXPAYER_DELETE",
+            "SFE_TAXPAYER_BULK_DELETE",
+            "SFE_LICENSE_CREATE",
+            "SFE_LICENSE_UPDATE",
+            "SFE_LICENSE_DELETE",
+            "SFE_LICENSE_BULK_DELETE"
+    );
 
     private static final List<AdminConfig> DEFAULT_ADMINS = List.of(
             new AdminConfig("lamine.zoungrana", "laminezoungrana@gmail.com", "+22672000000",
@@ -86,63 +149,38 @@ public class TaxpayerOnboardingInitializer {
     );
 
     /**
-     * Modèles de factures seed : chaque entrée décrit un client (index dans la liste
-     * des clients) et une liste de lignes (index d'article + quantité).
+     * Modèles de factures seed.
      *
-     * Objectif : ne PAS se retrouver avec 10 factures contenant les 2 mêmes articles.
-     * On fait varier :
-     *   - le client (rotation 0..3)
-     *   - le nombre de lignes (1 → 4)
-     *   - les articles (indices 0..4, tous utilisés)
-     *   - les quantités
+     * <p>Index articles (dans l'ordre de {@code itemCode} trié croissant) :</p>
+     * <ul>
+     *   <li>0 = ART001 Ordinateur HP</li>
+     *   <li>1 = ART002 Imprimante Canon</li>
+     *   <li>2 = ART003 Ramette A4</li>
+     *   <li>3 = ART004 Prestation maintenance</li>
+     *   <li>4 = ART005 Logiciel de gestion</li>
+     * </ul>
      *
-     * Index articles  : 0=Ordinateur HP, 1=Imprimante Canon, 2=Ramette A4,
-     *                   3=Prestation maintenance, 4=Logiciel de gestion
-     * Index clients   : 0=Comptant, 1=BIM SARL, 2=Moussa Diallo, 3=Aminata Sawadogo
+     * <p>Index clients : 0=Comptant, 1=BIM SARL, 2=Moussa Diallo, 3=Aminata Sawadogo.</p>
      */
     private static final List<InvoiceSeed> SEED_INVOICE_TEMPLATES = List.of(
-            // ─── TEST_SEED-001 : 1 ligne, article 0 ───
-            new InvoiceSeed(0, List.of(
-                    new LineSeed(0, BigDecimal.ONE))),
-
-            // ─── TEST_SEED-002 : 1 ligne, article 1, qty 2 ───
-            new InvoiceSeed(1, List.of(
-                    new LineSeed(1, new BigDecimal("2")))),
-
-            // ─── TEST_SEED-003 : 1 ligne, article 2, qty 10 ───
-            new InvoiceSeed(2, List.of(
-                    new LineSeed(2, new BigDecimal("10")))),
-
-            // ─── TEST_SEED-004 : 1 ligne, article 3 (prestation), qty 4 ───
-            new InvoiceSeed(3, List.of(
-                    new LineSeed(3, new BigDecimal("4")))),
-
-            // ─── TEST_SEED-005 : 1 ligne, article 4 (logiciel) ───
-            new InvoiceSeed(0, List.of(
-                    new LineSeed(4, BigDecimal.ONE))),
-
-            // ─── TEST_SEED-006 : 2 lignes articles 0 + 1 ───
+            new InvoiceSeed(0, List.of(new LineSeed(0, BigDecimal.ONE))),
+            new InvoiceSeed(1, List.of(new LineSeed(1, new BigDecimal("2")))),
+            new InvoiceSeed(2, List.of(new LineSeed(2, new BigDecimal("10")))),
+            new InvoiceSeed(3, List.of(new LineSeed(3, new BigDecimal("4")))),
+            new InvoiceSeed(0, List.of(new LineSeed(4, BigDecimal.ONE))),
             new InvoiceSeed(1, List.of(
                     new LineSeed(0, new BigDecimal("2")),
                     new LineSeed(1, BigDecimal.ONE))),
-
-            // ─── TEST_SEED-007 : 2 lignes articles 2 + 3 ───
             new InvoiceSeed(2, List.of(
                     new LineSeed(2, new BigDecimal("20")),
                     new LineSeed(3, new BigDecimal("2")))),
-
-            // ─── TEST_SEED-008 : 2 lignes articles 0 + 4 ───
             new InvoiceSeed(3, List.of(
                     new LineSeed(0, BigDecimal.ONE),
                     new LineSeed(4, BigDecimal.ONE))),
-
-            // ─── TEST_SEED-009 : 3 lignes articles 1 + 2 + 3 ───
             new InvoiceSeed(0, List.of(
                     new LineSeed(1, new BigDecimal("3")),
                     new LineSeed(2, new BigDecimal("15")),
                     new LineSeed(3, new BigDecimal("5")))),
-
-            // ─── TEST_SEED-010 : 4 lignes articles 0 + 1 + 2 + 4 ───
             new InvoiceSeed(1, List.of(
                     new LineSeed(0, BigDecimal.ONE),
                     new LineSeed(1, BigDecimal.ONE),
@@ -150,51 +188,58 @@ public class TaxpayerOnboardingInitializer {
                     new LineSeed(4, BigDecimal.ONE)))
     );
 
+    /** Nombre de factures seed = taille de la liste (source unique de vérité). */
+    private static final int SEED_INVOICE_COUNT = SEED_INVOICE_TEMPLATES.size();
+
+    // ══════════════════════════════════════════════════════════════
+    // Point d'entrée
+    // ══════════════════════════════════════════════════════════════
+
     @Transactional
     public void run(String... args) {
         log.info("=== Initialisation complète : Taxpayer + Profil + Users + POS + Clients + MCF + Params + Compteurs + Articles + Factures PENDING_SIGNATURE ===");
 
-        Taxpayer taxpayer = initializeTaxpayer();
+        Taxpayer taxpayer = self.initializeTaxpayer();
         if (taxpayer == null) {
             log.error("Arrêt : contribuable introuvable ou non créé.");
             return;
         }
         final UUID taxpayerId = taxpayer.getId();
 
-        try { initializeSuperAdminProfile(taxpayerId); }
-        catch (Exception e) { log.error("Étape 2 échouée : {}", e.getMessage()); }
+        safeRun("2. Profil super admin",  () -> self.initializeSuperAdminProfile(taxpayerId));
+        safeRun("3. Utilisateurs admin",  () -> self.initializeSuperAdminUsers());
+        safeRun("4. Points de vente",     () -> self.initializePointsOfSale(taxpayerId));
+        safeRun("5. Clients",             () -> self.initializeCustomers(taxpayerId));
+        safeRun("6. Config MCF",          () -> self.initializeMcfConfig(taxpayerId));
+        safeRun("7. Paramètres système",  () -> self.initializeSystemParameters());
+        safeRun("8. Compteurs",           () -> self.initializeCounters());
+        safeRun("9. Articles",            () -> self.initializeItems(taxpayerId));
+        safeRun("10. Factures seed",      () -> self.initializeSeedInvoices(taxpayerId));
 
-        try { initializeSuperAdminUsers(); }
-        catch (Exception e) { log.error("Étape 3 échouée : {}", e.getMessage()); }
-
-        try { initializePointsOfSale(taxpayerId); }
-        catch (Exception e) { log.error("Étape 4 échouée : {}", e.getMessage()); }
-
-        try { initializeCustomers(taxpayerId); }
-        catch (Exception e) { log.error("Étape 5 échouée : {}", e.getMessage()); }
-
-        try { initializeMcfConfig(taxpayerId); }
-        catch (Exception e) { log.error("Étape 6 échouée : {}", e.getMessage()); }
-
-        try { initializeSystemParameters(); }
-        catch (Exception e) { log.error("Étape 7 échouée : {}", e.getMessage()); }
-
-        try { initializeCounters(); }
-        catch (Exception e) { log.error("Étape 8 échouée : {}", e.getMessage()); }
-
-        try { initializeItems(taxpayerId); }
-        catch (Exception e) { log.error("Étape 9 échouée : {}", e.getMessage()); }
-
-        try { initializeSeedInvoices(taxpayerId); }
-        catch (Exception e) { log.error("Étape 10 échouée : {}", e.getMessage()); }
-
-        log.info("=== Initialisation complète terminée avec succès ===");
+        log.info("=== Initialisation complète terminée ===");
     }
 
-    // ==================== 1. TAXPAYER ====================
+    /**
+     * Exécute une étape en isolant les erreurs.
+     *
+     * <p>Grâce à la self-injection et à {@code REQUIRES_NEW}, une exception dans
+     * une étape n'empoisonne pas la transaction racine : les étapes suivantes
+     * s'exécutent normalement.</p>
+     */
+    private void safeRun(String label, Runnable step) {
+        try {
+            step.run();
+        } catch (Exception e) {
+            log.error("Étape {} échouée : {}", label, e.getMessage(), e);
+        }
+    }
 
-    @Transactional
-    protected Taxpayer initializeTaxpayer() {
+    // ══════════════════════════════════════════════════════════════
+    // 1. TAXPAYER
+    // ══════════════════════════════════════════════════════════════
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public Taxpayer initializeTaxpayer() {
         log.info("1. Vérification du contribuable (IFU: {} / RCCM: {})...", DEFAULT_IFU, DEFAULT_RCCM);
 
         Optional<Taxpayer> byIfu = taxpayerRepository.findByIfu(DEFAULT_IFU);
@@ -252,7 +297,7 @@ public class TaxpayerOnboardingInitializer {
                     taxpayer.getTradeName(), taxpayer.getBankAccounts().size());
             return taxpayer;
         } catch (Exception e) {
-            log.error("   ❌ Impossible de créer le taxpayer : {}", e.getMessage());
+            log.error("   ❌ Impossible de créer le taxpayer : {}", e.getMessage(), e);
             log.warn("   ⚠️ Tentative avec RCCM de secours : {}", FALLBACK_RCCM);
             taxpayer.setRccm(FALLBACK_RCCM);
             try {
@@ -260,7 +305,7 @@ public class TaxpayerOnboardingInitializer {
                 log.info("   → Contribuable créé avec RCCM de secours : {}", FALLBACK_RCCM);
                 return taxpayer;
             } catch (Exception ex) {
-                log.error("   ❌ Échec définitif : {}", ex.getMessage());
+                log.error("   ❌ Échec définitif : {}", ex.getMessage(), ex);
                 return null;
             }
         }
@@ -271,10 +316,12 @@ public class TaxpayerOnboardingInitializer {
                 .orElseThrow(() -> new IllegalStateException("Taxpayer introuvable : " + taxpayerId));
     }
 
-    // ==================== 2. PROFIL SUPER_ADMIN ====================
+    // ══════════════════════════════════════════════════════════════
+    // 2. PROFIL SUPER_ADMIN
+    // ══════════════════════════════════════════════════════════════
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    protected Profile initializeSuperAdminProfile(UUID taxpayerId) {
+    public Profile initializeSuperAdminProfile(UUID taxpayerId) {
         Taxpayer taxpayer = fetchManagedTaxpayer(taxpayerId);
         String profileName = buildSuperAdminProfileName(taxpayer.getTradeName());
         log.info("2. Vérification du profil {} pour {}...", profileName, taxpayer.getTradeName());
@@ -285,45 +332,72 @@ public class TaxpayerOnboardingInitializer {
             return existing.get();
         }
 
-        Set<Permission> allPermissions = getAllPermissions();
+        Set<Permission> allowedPermissions = getAllowedPermissions();
         Profile superAdminProfile = Profile.builder()
                 .name(profileName)
-                .description("Administrateur Suprême (Accès total)")
+                .description("Administrateur Suprême (toutes permissions sauf gestion permissions/contribuables/licences)")
                 .taxpayer(taxpayer)
-                .permissions(new HashSet<>(allPermissions))
+                .permissions(new HashSet<>(allowedPermissions))
                 .active(true)
                 .build();
 
         superAdminProfile = profileRepository.saveAndFlush(superAdminProfile);
-        log.info("   → Profil {} créé avec {} permissions.", profileName, allPermissions.size());
+        log.info("   → Profil {} créé avec {} permissions ({} permissions sensibles exclues).",
+                profileName, allowedPermissions.size(), EXCLUDED_PERMISSIONS.size());
         return superAdminProfile;
     }
 
+    /**
+     * Synchronise les permissions d'un profil existant avec les permissions autorisées.
+     * Les permissions exclues sont retirées si elles étaient présentes.
+     */
     private void syncPermissions(Profile profile) {
-        Set<Permission> expected = getAllPermissions();
-        if (!profile.getPermissions().equals(expected)) {
+        Set<Permission> expected = getAllowedPermissions();
+
+        Set<String> expectedNames = expected.stream()
+                .map(Permission::getName)
+                .collect(Collectors.toSet());
+
+        Set<String> currentNames = profile.getPermissions().stream()
+                .map(Permission::getName)
+                .collect(Collectors.toSet());
+
+        if (!currentNames.equals(expectedNames)) {
             profile.setPermissions(expected);
             profileRepository.save(profile);
-            log.info("   → Permissions du profil {} synchronisées ({} perms).",
-                    profile.getName(), expected.size());
+            log.info("   → Permissions du profil {} synchronisées ({} perms, {} exclues).",
+                    profile.getName(), expected.size(), EXCLUDED_PERMISSIONS.size());
         }
     }
 
-    private Set<Permission> getAllPermissions() {
-        return new HashSet<>(permissionRepository.findAll());
+    /**
+     * Récupère toutes les permissions sauf celles explicitement exclues.
+     *
+     * <p>Les permissions exclues concernent la gestion des permissions,
+     * des contribuables et des licences — opérations réservées au profil
+     * global {@code SUPER_ADMIN_GLOBAL}.</p>
+     */
+    private Set<Permission> getAllowedPermissions() {
+        return permissionRepository.findAll().stream()
+                .filter(permission -> !EXCLUDED_PERMISSIONS.contains(permission.getName()))
+                .collect(Collectors.toSet());
     }
 
-    // ==================== 3. UTILISATEURS ====================
+    // ══════════════════════════════════════════════════════════════
+    // 3. UTILISATEURS
+    // ══════════════════════════════════════════════════════════════
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    protected void initializeSuperAdminUsers() {
+    public void initializeSuperAdminUsers() {
         log.info("3. Création des utilisateurs Super Admin...");
 
-        Profile superAdminProfile = profileRepository.findByName("SUPER_ADMIN_AFRIK_LONNYA_SA")
-                .orElseGet(() -> profileRepository.findAll().stream()
-                        .filter(p -> p.getName().startsWith("SUPER_ADMIN_"))
-                        .findFirst()
-                        .orElse(null));
+        // ✅ Plus de nom hardcodé : on cherche par préfixe, ce qui fonctionne
+        //    même si le tradeName change ou est normalisé différemment.
+        Profile superAdminProfile = profileRepository.findAll().stream()
+                .filter(p -> p.getName() != null
+                        && p.getName().startsWith(SUPER_ADMIN_PREFIX))
+                .findFirst()
+                .orElse(null);
 
         if (superAdminProfile == null) {
             log.warn("   ⚠️ Aucun profil SUPER_ADMIN trouvé, étape ignorée.");
@@ -359,7 +433,7 @@ public class TaxpayerOnboardingInitializer {
                 userRepository.saveAndFlush(user);
                 log.info("   → Utilisateur '{}' créé.", admin.username());
             } catch (Exception e) {
-                log.error("   ❌ Échec création user '{}' : {}", admin.username(), e.getMessage());
+                log.error("   ❌ Échec création user '{}' : {}", admin.username(), e.getMessage(), e);
             }
         }
     }
@@ -375,10 +449,12 @@ public class TaxpayerOnboardingInitializer {
         return profileName.length() > 100 ? profileName.substring(0, 100) : profileName;
     }
 
-    // ==================== 4. POINTS DE VENTE ====================
+    // ══════════════════════════════════════════════════════════════
+    // 4. POINTS DE VENTE
+    // ══════════════════════════════════════════════════════════════
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    protected void initializePointsOfSale(UUID taxpayerId) {
+    public void initializePointsOfSale(UUID taxpayerId) {
         log.info("4. Initialisation des points de vente...");
         Taxpayer taxpayer = fetchManagedTaxpayer(taxpayerId);
 
@@ -403,7 +479,7 @@ public class TaxpayerOnboardingInitializer {
                 pointOfSaleRepository.saveAndFlush(pos);
                 log.info("   → POS créé : {} ({})", pos.getName(), pos.getPosCode());
             } catch (Exception e) {
-                log.warn("   ⚠️ Échec création POS '{}' : {}", pos.getName(), e.getMessage());
+                log.warn("   ⚠️ Échec création POS '{}' : {}", pos.getName(), e.getMessage(), e);
             }
         }
     }
@@ -423,10 +499,12 @@ public class TaxpayerOnboardingInitializer {
                 .build();
     }
 
-    // ==================== 5. CLIENTS ====================
+    // ══════════════════════════════════════════════════════════════
+    // 5. CLIENTS
+    // ══════════════════════════════════════════════════════════════
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    protected void initializeCustomers(UUID taxpayerId) {
+    public void initializeCustomers(UUID taxpayerId) {
         log.info("5. Initialisation des clients...");
         Taxpayer taxpayer = fetchManagedTaxpayer(taxpayerId);
 
@@ -477,15 +555,17 @@ public class TaxpayerOnboardingInitializer {
                     log.info("   → Client créé : {} ({})", customer.getName(), customer.getCustomerType());
                 }
             } catch (Exception e) {
-                log.warn("   ⚠️ Échec création client '{}' : {}", customer.getName(), e.getMessage());
+                log.warn("   ⚠️ Échec création client '{}' : {}", customer.getName(), e.getMessage(), e);
             }
         }
     }
 
-    // ==================== 6. CONFIG MCF ====================
+    // ══════════════════════════════════════════════════════════════
+    // 6. CONFIG MCF
+    // ══════════════════════════════════════════════════════════════
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    protected void initializeMcfConfig(UUID taxpayerId) {
+    public void initializeMcfConfig(UUID taxpayerId) {
         log.info("6. Vérification de la configuration MCF...");
         Taxpayer taxpayer = fetchManagedTaxpayer(taxpayerId);
 
@@ -511,10 +591,12 @@ public class TaxpayerOnboardingInitializer {
         log.info("   → Config MCF créée (mode {})", config.getMode());
     }
 
-    // ==================== 7. PARAMÈTRES SYSTÈME ====================
+    // ══════════════════════════════════════════════════════════════
+    // 7. PARAMÈTRES SYSTÈME
+    // ══════════════════════════════════════════════════════════════
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    protected void initializeSystemParameters() {
+    public void initializeSystemParameters() {
         log.info("7. Initialisation des paramètres système...");
         for (Taxpayer taxpayer : taxpayerRepository.findAll()) {
             initSystemParam(taxpayer, "Z_SEQUENCE", 0);
@@ -532,10 +614,12 @@ public class TaxpayerOnboardingInitializer {
         }
     }
 
-    // ==================== 8. COMPTEURS ====================
+    // ══════════════════════════════════════════════════════════════
+    // 8. COMPTEURS
+    // ══════════════════════════════════════════════════════════════
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    protected void initializeCounters() {
+    public void initializeCounters() {
         log.info("8. Initialisation des compteurs...");
         for (Taxpayer taxpayer : taxpayerRepository.findAll()) {
             for (CounterType type : CounterType.values()) {
@@ -550,10 +634,12 @@ public class TaxpayerOnboardingInitializer {
         }
     }
 
-    // ==================== 9. ARTICLES ====================
+    // ══════════════════════════════════════════════════════════════
+    // 9. ARTICLES
+    // ══════════════════════════════════════════════════════════════
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    protected void initializeItems(UUID taxpayerId) {
+    public void initializeItems(UUID taxpayerId) {
         log.info("9. Initialisation des articles...");
         Taxpayer taxpayer = fetchManagedTaxpayer(taxpayerId);
 
@@ -580,7 +666,7 @@ public class TaxpayerOnboardingInitializer {
             try {
                 createItemIfNotExists(taxpayer, defaultTaxGroup, data);
             } catch (Exception e) {
-                log.warn("   ⚠️ Échec création article '{}' : {}", data.itemCode(), e.getMessage());
+                log.warn("   ⚠️ Échec création article '{}' : {}", data.itemCode(), e.getMessage(), e);
             }
         }
     }
@@ -621,32 +707,42 @@ public class TaxpayerOnboardingInitializer {
         stockMovementRepository.saveAndFlush(movement);
     }
 
-    // ==================== 10. FACTURES DE TEST (x10) ====================
+    // ══════════════════════════════════════════════════════════════
+    // 10. FACTURES DE TEST
+    // ══════════════════════════════════════════════════════════════
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    protected void initializeSeedInvoices(UUID taxpayerId) {
-        log.info("10. Initialisation de {} factures PENDING_SIGNATURE (contenu varié)...", SEED_INVOICE_COUNT);
+    public void initializeSeedInvoices(UUID taxpayerId) {
+        log.info("10. Initialisation de {} factures PENDING_SIGNATURE (contenu varié)...",
+                SEED_INVOICE_COUNT);
         final Taxpayer taxpayer = fetchManagedTaxpayer(taxpayerId);
         final int currentYear = LocalDateTime.now().getYear();
 
-        // ─── Récupération des prérequis (une seule fois) ───
-        final PointOfSale pos = pointOfSaleRepository
-                .findByTaxpayerIdAndDeletedFalse(taxpayer.getId())
-                .stream().findFirst().orElse(null);
+        // ─── Prérequis ───
+        final List<PointOfSale> pointsOfSale = pointOfSaleRepository
+                .findByTaxpayerIdAndDeletedFalse(taxpayer.getId());
         final List<Customer> customers = customerRepository.findByTaxpayerId(taxpayer.getId());
         final TaxGroup taxGroup = taxGroupRepository.findByLabel("B").orElse(null);
         final WithholdingTaxGroup psvbGroup = withholdingTaxGroupRepository.findByLabel("A").orElse(null);
-        final List<Item> items = itemRepository.findByTaxpayerId(taxpayer.getId());
 
-        if (pos == null || customers.isEmpty() || taxGroup == null
+        // ⚠️ Tri déterministe par itemCode : indispensable pour que les indices 0..4
+        //    des templates pointent toujours vers le même article, quel que soit
+        //    l'ordre retourné par le SGBD.
+        final List<Item> items = itemRepository.findByTaxpayerId(taxpayer.getId())
+                .stream()
+                .sorted(Comparator.comparing(Item::getItemCode))
+                .toList();
+
+        if (pointsOfSale.isEmpty() || customers.isEmpty() || taxGroup == null
                 || psvbGroup == null || items.size() < 5) {
             log.warn("   ⚠️ Prérequis manquants (pos={}, clients={}, taxGroup={}, psvb={}, items={}), étape ignorée.",
-                    pos != null, customers.size(), taxGroup != null, psvbGroup != null, items.size());
+                    pointsOfSale.size(), customers.size(), taxGroup != null,
+                    psvbGroup != null, items.size());
             return;
         }
 
-        // ─── Parcours des templates : 1 template = 1 facture ───
-        for (int i = 0; i < SEED_INVOICE_COUNT; i++) {
+        // ─── Parcours des templates ───
+        for (int i = 0; i < SEED_INVOICE_TEMPLATES.size(); i++) {
             final InvoiceSeed seed = SEED_INVOICE_TEMPLATES.get(i);
             final String invoiceNumber = String.format("%s-%03d", SEED_INVOICE_PREFIX, i + 1);
 
@@ -656,27 +752,27 @@ public class TaxpayerOnboardingInitializer {
             }
 
             try {
+                // ✅ Rotation sur les clients ET les PDV
                 final Customer customer = customers.get(seed.customerIndex() % customers.size());
+                final PointOfSale pos    = pointsOfSale.get(i % pointsOfSale.size());
+
                 final Invoice saved = buildAndSaveSeedInvoice(
                         taxpayer, pos, customer, taxGroup, psvbGroup,
                         items, seed.lines(), invoiceNumber, currentYear);
 
-                log.info("   → Facture '{}' créée ({}, {} ligne(s), client='{}') - HT: {} / TVA: {} / TTC: {}",
+                log.info("   → Facture '{}' créée ({}, {} ligne(s), client='{}', PDV='{}') - HT: {} / TVA: {} / TTC: {}",
                         saved.getInvoiceNumber(), saved.getStatus(), saved.getLines().size(),
-                        customer.getName(),
+                        customer.getName(), pos.getPosCode(),
                         saved.getTotalHT(), saved.getTotalVAT(), saved.getTotalTTC());
             } catch (Exception e) {
-                log.warn("   ⚠️ Échec création facture '{}' : {}", invoiceNumber, e.getMessage());
+                log.warn("   ⚠️ Échec création facture '{}' : {}", invoiceNumber, e.getMessage(), e);
             }
         }
     }
 
     /**
      * Construit et persiste une facture PENDING_SIGNATURE à partir d'un template
-     * de lignes (article + quantité). Les articles et quantités sont donc
-     * DIFFÉRENTS d'une facture à l'autre.
-     *
-     * Aucun accumulateur mutable : les totaux sont calculés par stream().reduce().
+     * de lignes (article + quantité).
      */
     private Invoice buildAndSaveSeedInvoice(Taxpayer taxpayer,
                                             PointOfSale pos,
@@ -709,7 +805,7 @@ public class TaxpayerOnboardingInitializer {
         final BigDecimal vatRate = taxGroup.getVatRate() != null ? taxGroup.getVatRate() : BigDecimal.ZERO;
         final BigDecimal hundred = new BigDecimal("100");
 
-        // ─── Construction des lignes selon le template (articles variés) ───
+        // ─── Construction des lignes ───
         final List<InvoiceLine> lines = IntStream.range(0, lineSeeds.size())
                 .mapToObj(idx -> {
                     final LineSeed ls = lineSeeds.get(idx);
@@ -746,7 +842,7 @@ public class TaxpayerOnboardingInitializer {
 
         invoice.getLines().addAll(lines);
 
-        // ─── Totaux calculés par réduction (pas de variable mutable) ───
+        // ─── Totaux par réduction ───
         invoice.setTotalHT(lines.stream()
                 .map(InvoiceLine::getLineAmountHT)
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
@@ -766,7 +862,9 @@ public class TaxpayerOnboardingInitializer {
         return invoiceRepository.saveAndFlush(invoice);
     }
 
-    // ==================== RECORDS ====================
+    // ══════════════════════════════════════════════════════════════
+    // RECORDS
+    // ══════════════════════════════════════════════════════════════
 
     private record AdminConfig(String username, String email, String phone, String rawPassword,
                                String firstName, String lastName) {}
@@ -775,7 +873,7 @@ public class TaxpayerOnboardingInitializer {
                             String unitOfMeasure, BigDecimal unitPriceHT,
                             BigDecimal stockQuantity, String taxGroupLabel) {}
 
-    /** Décrit une ligne seed : index d'article dans la liste + quantité. */
+    /** Décrit une ligne seed : index d'article dans la liste triée + quantité. */
     private record LineSeed(int itemIndex, BigDecimal quantity) {}
 
     /** Décrit une facture seed : client ciblé + liste de lignes. */

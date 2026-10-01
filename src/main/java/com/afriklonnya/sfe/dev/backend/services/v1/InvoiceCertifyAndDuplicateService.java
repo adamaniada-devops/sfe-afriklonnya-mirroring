@@ -8,6 +8,7 @@ import com.afriklonnya.sfe.dev.backend.enums.CounterType;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceStatus;
 import com.afriklonnya.sfe.dev.backend.repositories.*;
 import com.afriklonnya.sfe.dev.backend.services.v1.mcf.McfCertificationService;
+import com.afriklonnya.sfe.dev.backend.utils.IpUtils;
 import com.afriklonnya.sfe.dev.backend.utils.UserUtils;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
@@ -45,27 +46,19 @@ public class InvoiceCertifyAndDuplicateService {
                 }
 
                 String userId = userUtils.getCurrentUserUsername();
-                String clientIp = userUtils.getCurrentUserIp();
+                // ✅ IP récupérée via la source unique IpUtils
+                String clientIp = IpUtils.getClientIp();
 
                 // ─── Certification via flux MCF (8 étapes) ───
-                // ⚠️ On PRÉSERVE le message d'origine du MCF, sans le préfixer par
-                //    "Échec de la communication avec le MCF" (ce préfixe est mensonger
-                //    quand le MCF a répondu un code d'erreur métier comme
-                //    "C0h échoué : E:Invoice number cannot be duplicated!").
-                //    Le GlobalExceptionHandler sait classifier :
-                //      - "C0h échoué : E:..."  → 409 CONFLICT (erreur métier)
-                //      - "Port COM..."/timeout → 503 SERVICE_UNAVAILABLE (panne technique)
                 log.info("🚀 Démarrage certification de la facture {}", invoice.getInvoiceNumber());
                 McfCertificationService.CertificationResult certif;
                 try {
                 certif = mcfCertificationService.certify(invoice);
                 } catch (RuntimeException e) {
-                // Erreur non-checked (ex: "C0h échoué : E:...") → on relance telle quelle
                 log.error("❌ Échec certification MCF pour {} : {}",
                         invoice.getInvoiceNumber(), e.getMessage(), e);
                 throw e;
                 } catch (Exception e) {
-                // Exception checked déclarée par certify(...) → on l'emballe SANS préfixe
                 log.error("❌ Échec certification MCF pour {} : {}",
                         invoice.getInvoiceNumber(), e.getMessage(), e);
                 throw new RuntimeException(e.getMessage(), e);
@@ -99,7 +92,7 @@ public class InvoiceCertifyAndDuplicateService {
                 invoice = invoiceRepository.save(invoice);
 
                 // ─── Journalisation ───
-                journalService.logEventAsync(ElectronicJournalDTO.EventContext.builder()
+                journalService.logEvent(ElectronicJournalDTO.EventContext.builder()
                         .userId(userId != null ? userId : "system")
                         .eventType("CERTIFY_INVOICE")
                         .entityType("INVOICE")
@@ -107,13 +100,13 @@ public class InvoiceCertifyAndDuplicateService {
                         .snapshot(invoice)
                         .invoiceNumber(invoice.getInvoiceNumber())
                         .securityHash(securityElements.getCodeSecef())
-                        .sourceIp(clientIp != null ? clientIp : "unknown")
+                        .sourceIp(clientIp)
                         .additionalInfo("Certification MCF — Code SECeF : "
                                 + securityElements.getCodeSecef())
                         .build());
 
-                log.info("✅ Facture {} certifiée. Code SECeF : {}",
-                        invoice.getInvoiceNumber(), securityElements.getCodeSecef());
+                log.info("✅ Facture {} certifiée. Code SECeF : {} — IP : {}",
+                        invoice.getInvoiceNumber(), securityElements.getCodeSecef(), clientIp);
 
                 return invoiceV1Service.mapToResponseDTO(invoice);
         }
@@ -126,12 +119,13 @@ public class InvoiceCertifyAndDuplicateService {
         public InvoiceResponseDTO markInvoiceAsDuplicate(UUID invoiceId) {
                 Invoice invoice = findInvoiceById(invoiceId);
                 String userId = userUtils.getCurrentUserUsername();
-                String clientIp = userUtils.getCurrentUserIp();
+                // ✅ IP récupérée via la source unique IpUtils
+                String clientIp = IpUtils.getClientIp();
 
                 invoice.setDuplicate(true);
                 invoice = invoiceRepository.save(invoice);
 
-                journalService.logEventAsync(ElectronicJournalDTO.EventContext.builder()
+                journalService.logEvent(ElectronicJournalDTO.EventContext.builder()
                         .userId(userId != null ? userId : "system")
                         .eventType("DUPLICATE_INVOICE")
                         .entityType("INVOICE")
@@ -140,7 +134,7 @@ public class InvoiceCertifyAndDuplicateService {
                         .invoiceNumber(invoice.getInvoiceNumber())
                         .securityHash(invoice.getSecurityElements() != null
                                 ? invoice.getSecurityElements().getCodeSecef() : null)
-                        .sourceIp(clientIp != null ? clientIp : "unknown")
+                        .sourceIp(clientIp)
                         .additionalInfo("Facture marquée comme duplicata")
                         .build());
 

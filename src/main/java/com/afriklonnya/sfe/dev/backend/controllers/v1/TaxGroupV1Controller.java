@@ -1,8 +1,6 @@
 package com.afriklonnya.sfe.dev.backend.controllers.v1;
 
-import com.afriklonnya.sfe.dev.backend.dtos.taxgroup.TaxGroupCreateDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.taxgroup.TaxGroupResponseDTO;
-import com.afriklonnya.sfe.dev.backend.dtos.taxgroup.TaxGroupUpdateDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.TaxGroupDTO.*;
 import com.afriklonnya.sfe.dev.backend.entities.TaxGroup;
 import com.afriklonnya.sfe.dev.backend.services.v1.TaxGroupV1Service;
 import com.afriklonnya.sfe.dev.backend.specifications.TaxGroupSpecification;

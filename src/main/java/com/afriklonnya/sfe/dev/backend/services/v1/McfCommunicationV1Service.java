@@ -1,6 +1,6 @@
 package com.afriklonnya.sfe.dev.backend.services.v1;
 
-import com.afriklonnya.sfe.dev.backend.dtos.mcfconfig.McfConfigResponseDTO;
+import com.afriklonnya.sfe.dev.backend.dtos.McfConfigDTO.McfConfigResponseDTO;
 import com.afriklonnya.sfe.dev.backend.services.v1.mcf.McfFrame;
 import com.afriklonnya.sfe.dev.backend.services.v1.mcf.McfFrame.McfProtocolException;
 import com.afriklonnya.sfe.dev.backend.services.v1.mcf.McfFrame.ParsedResponse;
