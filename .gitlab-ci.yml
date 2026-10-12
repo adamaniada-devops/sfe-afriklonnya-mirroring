@@ -8,7 +8,9 @@ stages:
 variables:
   MAVEN_IMAGE: maven:3.9.6-eclipse-temurin-21
   APP_URL: https://sfe.afriklonnya.com
+  APP_VERSION: "1.0.0"
   JAR_NAME: afriklonnya-sfe-backend-1.0.0.jar
+  APP_MAIN_CLASS: org.springframework.boot.loader.JarLauncher
   SERVER_JAR_PATH: /var/www/sfe
   PACKAGE_NAME: sfe-backend
   GITLAB_API_URL: "https://git.afriklonnya.com/api/v4"
@@ -58,13 +60,18 @@ linux-deb:
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends fakeroot
   script:
     - mkdir -p dist
-    - $JAVA_HOME/bin/jpackage --type deb --name ${PACKAGE_NAME} --input target --main-jar ${JAR_NAME} --dest dist --linux-shortcut
+    - test -s "target/${JAR_NAME}"
+    - $JAVA_HOME/bin/jpackage --type deb --name ${PACKAGE_NAME} --app-version ${APP_VERSION} --input target --main-jar ${JAR_NAME} --main-class ${APP_MAIN_CLASS} --dest dist
     - mv dist/*.deb dist/sfe-backend.deb
     - |
+      (cd dist && sha256sum sfe-backend.deb > sfe-backend.deb.sha256)
       echo "📤 Upload de sfe-backend.deb vers le registre"
       curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" \
            --upload-file dist/sfe-backend.deb \
-           "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-deb/1.0.0/sfe-backend.deb"
+           "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-deb/${APP_VERSION}/sfe-backend.deb"
+      curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" \
+           --upload-file dist/sfe-backend.deb.sha256 \
+           "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-deb/${APP_VERSION}/sfe-backend.deb.sha256"
 
 linux-rpm:
   extends: .rules_push
@@ -78,21 +85,28 @@ linux-rpm:
     - apt-get update -qq && apt-get install -y -qq --no-install-recommends rpm
   script:
     - mkdir -p dist
-    - $JAVA_HOME/bin/jpackage --type rpm --name ${PACKAGE_NAME} --input target --main-jar ${JAR_NAME} --dest dist --linux-shortcut
+    - test -s "target/${JAR_NAME}"
+    - $JAVA_HOME/bin/jpackage --type rpm --name ${PACKAGE_NAME} --app-version ${APP_VERSION} --input target --main-jar ${JAR_NAME} --main-class ${APP_MAIN_CLASS} --dest dist
     - mv dist/*.rpm dist/sfe-backend.rpm
     - |
+      (cd dist && sha256sum sfe-backend.rpm > sfe-backend.rpm.sha256)
       echo "📤 Upload de sfe-backend.rpm vers le registre"
       curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" \
            --upload-file dist/sfe-backend.rpm \
-           "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-rpm/1.0.0/sfe-backend.rpm"
+           "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-rpm/${APP_VERSION}/sfe-backend.rpm"
+      curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" \
+           --upload-file dist/sfe-backend.rpm.sha256 \
+           "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-rpm/${APP_VERSION}/sfe-backend.rpm.sha256"
 
 # ============ Étape 3 : Téléchargement des paquets externes ============
 download-external-packages:
   extends: .rules_download
   stage: download
-  image: curlimages/curl:latest
+  image: alpine:3.22
   tags:
     - deploy
+  before_script:
+    - apk add --no-cache coreutils curl
   script:
     - mkdir -p external-artifacts
     - |
@@ -101,10 +115,10 @@ download-external-packages:
         local file_name=$2
         local max_retries=5
         local retry=0
-        local url="${GITLAB_API_URL}/projects/$CI_PROJECT_ID/packages/generic/$pkg_name/1.0.0/$file_name"
+        local url="${GITLAB_API_URL}/projects/$CI_PROJECT_ID/packages/generic/$pkg_name/${APP_VERSION}/$file_name"
 
         echo "📥 Téléchargement de $file_name (depuis $pkg_name)..."
-        until curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" -o "external-artifacts/$file_name" "$url"; do
+        until curl --fail --silent --show-error --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" -o "external-artifacts/$file_name" "$url"; do
           retry=$((retry+1))
           if [ $retry -ge $max_retries ]; then
             echo "❌ Fichier $file_name introuvable après $max_retries tentatives"
@@ -113,20 +127,44 @@ download-external-packages:
           echo "Fichier indisponible, tentative $retry/$max_retries dans 10s..."
           sleep 10
         done
+        if [ ! -s "external-artifacts/$file_name" ]; then
+          echo "❌ Le fichier téléchargé est vide : $file_name"
+          exit 1
+        fi
         echo "✅ $file_name téléchargé !"
+      }
+
+      verify_pkg() {
+        local file_name=$1
+        echo "🔎 Vérification SHA-256 de $file_name..."
+        (cd external-artifacts && sha256sum --check "$file_name.sha256")
       }
 
       if [ "$CI_PIPELINE_SOURCE" = "trigger" ]; then
         echo "🔔 Pipeline trigger détecté : téléchargement de tous les paquets..."
         download_pkg "sfe-afriklonnya-windows" "sfe-backend-windows.msi"
+        download_pkg "sfe-afriklonnya-windows" "sfe-backend-windows.msi.sha256"
         download_pkg "sfe-afriklonnya-macos-dmg" "sfe-backend-macos.dmg"
+        download_pkg "sfe-afriklonnya-macos-dmg" "sfe-backend-macos.dmg.sha256"
         download_pkg "sfe-afriklonnya-macos-pkg" "sfe-backend-macos.pkg"
+        download_pkg "sfe-afriklonnya-macos-pkg" "sfe-backend-macos.pkg.sha256"
         download_pkg "sfe-afriklonnya-linux-deb" "sfe-backend.deb"
+        download_pkg "sfe-afriklonnya-linux-deb" "sfe-backend.deb.sha256"
         download_pkg "sfe-afriklonnya-linux-rpm" "sfe-backend.rpm"
+        download_pkg "sfe-afriklonnya-linux-rpm" "sfe-backend.rpm.sha256"
+        verify_pkg "sfe-backend-windows.msi"
+        verify_pkg "sfe-backend-macos.dmg"
+        verify_pkg "sfe-backend-macos.pkg"
+        verify_pkg "sfe-backend.deb"
+        verify_pkg "sfe-backend.rpm"
       else
         echo "🔁 Pipeline push détecté : téléchargement uniquement des paquets Linux..."
         download_pkg "sfe-afriklonnya-linux-deb" "sfe-backend.deb"
+        download_pkg "sfe-afriklonnya-linux-deb" "sfe-backend.deb.sha256"
         download_pkg "sfe-afriklonnya-linux-rpm" "sfe-backend.rpm"
+        download_pkg "sfe-afriklonnya-linux-rpm" "sfe-backend.rpm.sha256"
+        verify_pkg "sfe-backend.deb"
+        verify_pkg "sfe-backend.rpm"
       fi
   artifacts:
     paths:

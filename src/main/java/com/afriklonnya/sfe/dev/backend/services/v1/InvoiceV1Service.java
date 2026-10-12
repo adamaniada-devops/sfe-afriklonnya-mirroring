@@ -27,6 +27,8 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -40,7 +42,7 @@ import java.util.stream.Collectors;
 @Slf4j
 public class InvoiceV1Service {
 
-    private static final String INVOICE_NOT_FOUND = "Invoice not found with id: ";
+    private static final String INVOICE_NOT_FOUND = "Facture introuvable avec l'id : ";
 
     private final ItemRepository itemRepository;
     private final InvoiceRepository invoiceRepository;
@@ -138,19 +140,67 @@ public class InvoiceV1Service {
 
     // ==================== CREATE ====================
 
+    /**
+     * Crée une nouvelle facture pour l'utilisateur connecté.
+     *
+     * <p><b>⚠️ Diagnostic amélioré :</b> si aucun taxpayer n'est associé à
+     * l'utilisateur, on distingue explicitement deux cas :</p>
+     * <ul>
+     *   <li>Utilisateur non authentifié (userId == null) → 401/422</li>
+     *   <li>Utilisateur authentifié mais sans taxpayer lié en base → 422</li>
+     * </ul>
+     * <p>Le message commence systématiquement par "Aucun" pour être intercepté
+     * par le {@code GlobalExceptionHandler} et renvoyé en <b>422 Unprocessable Entity</b>
+     * au lieu d'un <b>500 Internal Server Error</b> opaque.</p>
+     */
     @Transactional
     public InvoiceResponseDTO createInvoice(InvoiceCreateDTO createDTO) {
+
+        // ─────────────────────────────────────────────────────────────────────────────
+        // 1. Résolution du taxpayer associé à l'utilisateur connecté
+        // ─────────────────────────────────────────────────────────────────────────────
         UUID taxpayerId = userUtils.getCurrentUserTaxpayerId();
+
         if (taxpayerId == null) {
-            throw new IllegalStateException("Aucun contribuable associé à l'utilisateur connecté");
+            // Diagnostic exhaustif pour identifier la cause racine
+            UUID currentUserId = UserUtils.getCurrentUserId();
+            String username = userUtils.getCurrentUserUsername();
+            Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+            boolean authPresent = auth != null;
+            boolean authAuthenticated = auth != null && auth.isAuthenticated();
+
+            log.error("[InvoiceV1Service] Échec de création de facture : " +
+                            "impossible de résoudre le taxpayer. " +
+                            "userId={}, username={}, authPresent={}, authAuthenticated={}",
+                    currentUserId, username, authPresent, authAuthenticated);
+
+            // Cas 1 : utilisateur non authentifié
+            if (currentUserId == null) {
+                throw new IllegalStateException(
+                        "Aucun utilisateur authentifié dans le contexte de sécurité. " +
+                                "Veuillez vous reconnecter et réessayer.");
+            }
+
+            // Cas 2 : utilisateur authentifié mais sans taxpayer lié en base
+            throw new IllegalStateException(
+                    String.format("Aucun contribuable associé à votre compte utilisateur '%s'. " +
+                                    "Veuillez contacter un administrateur pour lier votre compte à un contribuable " +
+                                    "(colonne users.taxpayer_id).",
+                            username != null ? username : "?"));
         }
 
+        // ─────────────────────────────────────────────────────────────────────────────
+        // 2. Résolution des entités liées
+        // ─────────────────────────────────────────────────────────────────────────────
         PointOfSale pointOfSale = getDefaultPointOfSaleForTaxpayer(taxpayerId);
         Taxpayer taxpayer = findTaxpayer(taxpayerId);
         Customer customer = findCustomer(createDTO.getCustomerId());
         WithholdingTaxGroup psvbGroup = findWithholdingTaxGroup(createDTO.getPsvbGroupId());
         TaxGroup taxGroup = createDTO.getTaxGroupId() != null ? findTaxGroup(createDTO.getTaxGroupId()) : null;
 
+        // ─────────────────────────────────────────────────────────────────────────────
+        // 3. Construction de l'en-tête (nouvelle facture ou duplicata)
+        // ─────────────────────────────────────────────────────────────────────────────
         final Invoice invoice;
         if (createDTO.isDuplicate()) {
             invoice = buildDuplicateHeader(createDTO, taxpayer, pointOfSale, customer, taxGroup, psvbGroup);
@@ -158,6 +208,9 @@ public class InvoiceV1Service {
             invoice = buildNewInvoiceHeader(createDTO, taxpayer, pointOfSale, customer, taxGroup, psvbGroup);
         }
 
+        // ─────────────────────────────────────────────────────────────────────────────
+        // 4. Mapping des lignes
+        // ─────────────────────────────────────────────────────────────────────────────
         List<InvoiceLine> lines = new ArrayList<>();
         if (createDTO.getLines() != null && !createDTO.getLines().isEmpty()) {
             lines = createDTO.getLines().stream()
@@ -166,6 +219,9 @@ public class InvoiceV1Service {
             invoice.setLines(lines);
         }
 
+        // ─────────────────────────────────────────────────────────────────────────────
+        // 5. Mapping des paiements
+        // ─────────────────────────────────────────────────────────────────────────────
         if (createDTO.getPayments() != null && !createDTO.getPayments().isEmpty()) {
             List<Payment> payments = createDTO.getPayments().stream()
                     .map(payDTO -> mapToPayment(payDTO, invoice))
@@ -173,6 +229,9 @@ public class InvoiceV1Service {
             invoice.setPayments(payments);
         }
 
+        // ─────────────────────────────────────────────────────────────────────────────
+        // 6. Mapping des commentaires
+        // ─────────────────────────────────────────────────────────────────────────────
         if (createDTO.getComments() != null && !createDTO.getComments().isEmpty()) {
             List<CommentLine> comments = createDTO.getComments().stream()
                     .map(comDTO -> mapToCommentLine(comDTO, invoice))
@@ -180,18 +239,28 @@ public class InvoiceV1Service {
             invoice.setComments(comments);
         }
 
+        // ─────────────────────────────────────────────────────────────────────────────
+        // 7. Calculs et validation
+        // ─────────────────────────────────────────────────────────────────────────────
         Invoice calculatedInvoice = calculationService.calculateInvoice(invoice);
         validateInvoiceAmounts(calculatedInvoice);
 
+        // ─────────────────────────────────────────────────────────────────────────────
+        // 8. Persistence
+        // ─────────────────────────────────────────────────────────────────────────────
         Invoice savedInvoice = invoiceRepository.save(calculatedInvoice);
 
+        // ─────────────────────────────────────────────────────────────────────────────
+        // 9. Impact sur le stock
+        // ─────────────────────────────────────────────────────────────────────────────
         if (!lines.isEmpty()) {
             applyStockImpact(lines, savedInvoice.getInvoiceType(), savedInvoice.getInvoiceNumber());
         }
 
-        // ─── Journalisation ───
+        // ─────────────────────────────────────────────────────────────────────────────
+        // 10. Journalisation
+        // ─────────────────────────────────────────────────────────────────────────────
         String userId = userUtils.getCurrentUserUsername();
-        // ✅ IP récupérée via la source unique IpUtils
         String clientIp = IpUtils.getClientIp();
 
         journalService.logEvent(ElectronicJournalDTO.EventContext.builder()
@@ -238,11 +307,13 @@ public class InvoiceV1Service {
                                          WithholdingTaxGroup psvbGroup) {
         String originalNumber = dto.getOriginalInvoiceNumber();
         if (originalNumber == null || originalNumber.isBlank()) {
-            throw new IllegalArgumentException("Le numéro de la facture originale est obligatoire pour un duplicata");
+            throw new IllegalArgumentException(
+                    "Le numéro de la facture originale est obligatoire pour un duplicata.");
         }
         Invoice original = invoiceRepository
                 .findByInvoiceNumberAndYear(originalNumber, dto.getYear())
-                .orElseThrow(() -> new EntityNotFoundException("Facture originale introuvable : " + originalNumber));
+                .orElseThrow(() -> new EntityNotFoundException(
+                        "Facture originale introuvable : " + originalNumber));
 
         Invoice invoice = buildBaseInvoice(dto, taxpayer, pointOfSale, customer, taxGroup, psvbGroup);
         invoice.setInvoiceNumber(original.getInvoiceNumber());
@@ -464,10 +535,21 @@ public class InvoiceV1Service {
 
     // ==================== HELPERS ====================
 
+    /**
+     * Récupère le point de vente par défaut du taxpayer.
+     *
+     * @throws IllegalStateException si aucun point de vente n'est trouvé
+     *                               (message commençant par "Aucun" → intercepté
+     *                               par le GlobalExceptionHandler → 422).
+     */
     private PointOfSale getDefaultPointOfSaleForTaxpayer(UUID taxpayerId) {
         List<PointOfSale> pointsOfSale = pointOfSaleRepository.findByTaxpayerIdAndDeletedFalse(taxpayerId);
         if (pointsOfSale.isEmpty()) {
-            throw new IllegalStateException("Aucun point de vente trouvé pour le contribuable. Veuillez créer un point de vente avant de créer une facture.");
+            log.warn("[InvoiceV1Service] Aucun point de vente actif trouvé pour le taxpayer '{}'. " +
+                    "Veuillez créer un point de vente avant de créer une facture.", taxpayerId);
+            throw new IllegalStateException(
+                    "Aucun point de vente trouvé pour le contribuable (id=" + taxpayerId + "). " +
+                            "Veuillez créer un point de vente avant de créer une facture.");
         }
         return pointsOfSale.get(0);
     }
@@ -479,22 +561,22 @@ public class InvoiceV1Service {
 
     private Taxpayer findTaxpayer(UUID id) {
         return taxpayerRepository.findById(id)
-                .orElseThrow(() -> new EntityNotFoundException("Taxpayer not found: " + id));
+                .orElseThrow(() -> new EntityNotFoundException("Contribuable introuvable : " + id));
     }
 
     private Customer findCustomer(UUID id) {
         return customerRepository.findById(id)
-                .orElseThrow(() -> new EntityNotFoundException("Customer not found: " + id));
+                .orElseThrow(() -> new EntityNotFoundException("Client introuvable : " + id));
     }
 
     private TaxGroup findTaxGroup(UUID id) {
         return taxGroupRepository.findById(id)
-                .orElseThrow(() -> new EntityNotFoundException("TaxGroup not found: " + id));
+                .orElseThrow(() -> new EntityNotFoundException("Groupe TVA introuvable : " + id));
     }
 
     private WithholdingTaxGroup findWithholdingTaxGroup(UUID id) {
         return withholdingTaxGroupRepository.findById(id)
-                .orElseThrow(() -> new EntityNotFoundException("WithholdingTaxGroup not found: " + id));
+                .orElseThrow(() -> new EntityNotFoundException("Groupe PSVB introuvable : " + id));
     }
 
     private InvoiceLine mapToInvoiceLine(InvoiceLineCreateDTOInInvoiceDTO dto, Invoice invoice) {
@@ -516,8 +598,15 @@ public class InvoiceV1Service {
         }
 
         if (line.getVatRate() == null) {
-            throw new IllegalStateException("Le taux de TVA est obligatoire pour chaque ligne de facture. " +
-                    "Veuillez fournir un taux via le DTO, l'article ou le groupe de taxe de la facture.");
+            log.warn("[InvoiceV1Service] Aucun taux de TVA fourni pour la ligne '{}' " +
+                            "(itemCode={}, itemDesignation={}). " +
+                            "Aucun defaultTaxGroup sur l'article, aucun taxGroup sur la facture.",
+                    line.getLineNumber(), line.getItemCode(), line.getItemDesignation());
+            throw new IllegalStateException(
+                    "Aucun taux de TVA n'est renseigné pour la ligne " + line.getLineNumber() + ". " +
+                            "Le taux de TVA est obligatoire pour chaque ligne de facture. " +
+                            "Veuillez le renseigner via l'article, le groupe de taxe de la facture, " +
+                            "ou manuellement dans le formulaire.");
         }
 
         return line;
@@ -536,7 +625,9 @@ public class InvoiceV1Service {
             line.setVatRate(invoice.getTaxGroup().getVatRate());
         }
         if (line.getVatRate() == null) {
-            throw new IllegalStateException("Le taux de TVA est obligatoire pour chaque ligne de facture.");
+            throw new IllegalStateException(
+                    "Aucun taux de TVA n'est renseigné pour la ligne " + line.getLineNumber() + ". " +
+                            "Le taux de TVA est obligatoire pour chaque ligne de facture.");
         }
         return line;
     }
@@ -553,16 +644,32 @@ public class InvoiceV1Service {
         return comment;
     }
 
+    /**
+     * Valide les montants de la facture selon les exigences réglementaires.
+     *
+     * @throws IllegalStateException si le total TTC ou un montant de ligne est <= 0
+     *                               (message commençant par "Exigence" → intercepté
+     *                               par le GlobalExceptionHandler → 422).
+     */
     private void validateInvoiceAmounts(Invoice invoice) {
         if (invoice.getTotalTTC() == null || invoice.getTotalTTC().compareTo(BigDecimal.ZERO) <= 0) {
-            throw new IllegalStateException("Exigence 2.24 : Le montant total TTC doit être strictement positif.");
+            log.warn("[InvoiceV1Service] Validation échouée : total TTC = {} (doit être strictement positif). " +
+                            "invoiceNumber={}, linesCount={}",
+                    invoice.getTotalTTC(),
+                    invoice.getInvoiceNumber(),
+                    invoice.getLines() != null ? invoice.getLines().size() : 0);
+            throw new IllegalStateException(
+                    "Exigence 2.24 : Le montant total TTC doit être strictement positif. " +
+                            "Vérifiez les quantités et les prix unitaires des lignes.");
         }
         for (InvoiceLine line : invoice.getLines()) {
             if (line.getLineAmountTTC() == null || line.getLineAmountTTC().compareTo(BigDecimal.ZERO) <= 0) {
+                log.warn("[InvoiceV1Service] Validation échouée : ligne #{} '{}' → montant TTC = {} " +
+                                "(doit être strictement positif).",
+                        line.getLineNumber(), line.getItemDesignation(), line.getLineAmountTTC());
                 throw new IllegalStateException(
                         "Exigence 2.25 : Le montant TTC de la ligne " + line.getLineNumber() +
-                                " doit être strictement positif."
-                );
+                                " ('" + line.getItemDesignation() + "') doit être strictement positif.");
             }
         }
     }

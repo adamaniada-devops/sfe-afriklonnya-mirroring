@@ -1,5 +1,9 @@
 package com.afriklonnya.sfe.dev.backend.configs.securities;
 
+import com.afriklonnya.sfe.dev.backend.advice.GlobalExceptionHandler.ErrorResponse;
+import com.afriklonnya.sfe.dev.backend.configs.securities.CustomUserDetailsService.UserPrincipal;
+import com.afriklonnya.sfe.dev.backend.services.v1.LicenseAccessService;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -13,6 +17,8 @@ import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 
 import java.io.IOException;
 
@@ -24,10 +30,18 @@ public class JwtRequestFilter extends OncePerRequestFilter {
 
     private final UserDetailsService userDetailsService;
     private final JwtUtil jwtUtil;
+    private final LicenseAccessService licenseAccessService;
+    private final ObjectMapper objectMapper;
 
-    public JwtRequestFilter(UserDetailsService userDetailsService, JwtUtil jwtUtil) {
+    public JwtRequestFilter(
+            UserDetailsService userDetailsService,
+            JwtUtil jwtUtil,
+            LicenseAccessService licenseAccessService,
+            ObjectMapper objectMapper) {
         this.userDetailsService = userDetailsService;
         this.jwtUtil = jwtUtil;
+        this.licenseAccessService = licenseAccessService;
+        this.objectMapper = objectMapper;
     }
 
     @Override
@@ -51,6 +65,22 @@ public class JwtRequestFilter extends OncePerRequestFilter {
                 String username = jwtUtil.extractUsername(jwtToken);
                 if (username != null && SecurityContextHolder.getContext().getAuthentication() == null) {
                     UserDetails userDetails = userDetailsService.loadUserByUsername(username);
+                    if (userDetails instanceof UserPrincipal principal
+                            && principal.getTaxpayerId() != null
+                            && !licenseAccessService.hasValidLicense(
+                                    principal.getTaxpayerId(), principal.getTaxpayerIfu())) {
+                        response.setStatus(HttpStatus.FORBIDDEN.value());
+                        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                        ErrorResponse error = new ErrorResponse(
+                                HttpStatus.FORBIDDEN.value(),
+                                "Licence invalide",
+                                "Aucune licence valide n'a été trouvée pour votre organisation. "
+                                        + "Veuillez activer ou renouveler votre licence.",
+                                request.getMethod() + " " + request.getRequestURI());
+                        response.getWriter().write(objectMapper.writeValueAsString(error));
+                        return;
+                    }
+
                     if (jwtUtil.validateToken(jwtToken, userDetails)) {
                         UsernamePasswordAuthenticationToken authToken = new UsernamePasswordAuthenticationToken(
                                 userDetails, null, userDetails.getAuthorities());

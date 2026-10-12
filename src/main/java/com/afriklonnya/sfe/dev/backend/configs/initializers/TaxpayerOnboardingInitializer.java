@@ -207,7 +207,7 @@ public class TaxpayerOnboardingInitializer {
         final UUID taxpayerId = taxpayer.getId();
 
         safeRun("2. Profil super admin",  () -> self.initializeSuperAdminProfile(taxpayerId));
-        safeRun("3. Utilisateurs admin",  () -> self.initializeSuperAdminUsers());
+        safeRun("3. Utilisateurs admin",  () -> self.initializeSuperAdminUsers(taxpayerId));
         safeRun("4. Points de vente",     () -> self.initializePointsOfSale(taxpayerId));
         safeRun("5. Clients",             () -> self.initializeCustomers(taxpayerId));
         safeRun("6. Config MCF",          () -> self.initializeMcfConfig(taxpayerId));
@@ -388,26 +388,34 @@ public class TaxpayerOnboardingInitializer {
     // ══════════════════════════════════════════════════════════════
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void initializeSuperAdminUsers() {
+    public void initializeSuperAdminUsers(UUID taxpayerId) {
         log.info("3. Création des utilisateurs Super Admin...");
 
-        // ✅ Plus de nom hardcodé : on cherche par préfixe, ce qui fonctionne
-        //    même si le tradeName change ou est normalisé différemment.
-        Profile superAdminProfile = profileRepository.findAll().stream()
-                .filter(p -> p.getName() != null
-                        && p.getName().startsWith(SUPER_ADMIN_PREFIX))
-                .findFirst()
-                .orElse(null);
-
-        if (superAdminProfile == null) {
-            log.warn("   ⚠️ Aucun profil SUPER_ADMIN trouvé, étape ignorée.");
-            return;
-        }
+        Taxpayer taxpayer = fetchManagedTaxpayer(taxpayerId);
+        String profileName = buildSuperAdminProfileName(taxpayer.getTradeName());
+        Profile superAdminProfile = profileRepository.findByNameAndTaxpayer(profileName, taxpayer)
+                .orElseThrow(() -> new IllegalStateException(
+                        "Profil administrateur introuvable pour le contribuable " + taxpayerId));
 
         for (AdminConfig admin : DEFAULT_ADMINS) {
             try {
-                if (userRepository.existsByUsername(admin.username())) {
-                    log.debug("   → Utilisateur '{}' existe déjà.", admin.username());
+                Optional<User> existingUser = userRepository.findByUsername(admin.username());
+                if (existingUser.isPresent()) {
+                    User user = existingUser.get();
+                    Profile currentProfile = user.getProfile();
+                    if (currentProfile == null || currentProfile.getTaxpayer() == null) {
+                        user.setProfile(superAdminProfile);
+                        userRepository.saveAndFlush(user);
+                        log.info("   → Profil de l'utilisateur '{}' rattaché au contribuable '{}'.",
+                                admin.username(), taxpayer.getTradeName());
+                    } else if (!Objects.equals(currentProfile.getTaxpayer().getId(), taxpayerId)) {
+                        log.warn("   ⚠️ Utilisateur '{}' déjà rattaché à un autre contribuable. "
+                                        + "Aucun changement de profil effectué.",
+                                admin.username());
+                    } else {
+                        log.debug("   → Utilisateur '{}' déjà rattaché à un profil du bon contribuable.",
+                                admin.username());
+                    }
                     continue;
                 }
                 if (userRepository.existsByPhone(admin.phone())) {

@@ -40,6 +40,7 @@ import org.springframework.security.authentication.CredentialsExpiredException;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.LockedException;
 import org.springframework.security.core.AuthenticationException;
+import com.afriklonnya.sfe.dev.backend.services.v1.LicenseRequiredException;
 import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.UnexpectedRollbackException;
 import org.springframework.web.HttpMediaTypeNotAcceptableException;
@@ -85,10 +86,10 @@ public class GlobalExceptionHandler {
                 private String path;
 
                 public ErrorResponse(int status, String error, String message, String path) {
-                        this.status = status;
-                        this.error = error;
-                        this.message = message;
-                        this.path = path;
+                this.status = status;
+                this.error = error;
+                this.message = message;
+                this.path = path;
                 }
         }
 
@@ -100,41 +101,55 @@ public class GlobalExceptionHandler {
                 private Map<String, String> fieldErrors;
 
                 public ValidationErrorResponse(int status, String error, String message, String path, Map<String, String> fieldErrors) {
-                        super(status, error, message, path);
-                        this.fieldErrors = fieldErrors;
+                super(status, error, message, path);
+                this.fieldErrors = fieldErrors;
                 }
         }
 
         // =====================================================================================
-        // MÉTHODES UTILITAIRES
+        // MÉTHODES UTILITAIRES (⚠️ CORRECTIF A — défensif face aux Error/LinkageError)
         // =====================================================================================
 
-        private ResponseEntity<ErrorResponse> buildError(HttpStatus status, String error, String message, HttpServletRequest request) {
-                ErrorResponse body = new ErrorResponse(status.value(), error, message, request.getMethod() + " " + request.getRequestURI());
+        private ResponseEntity<ErrorResponse> buildError(HttpStatus status, String error,
+                                                        String message, HttpServletRequest request) {
+                try {
+                ErrorResponse body = new ErrorResponse(
+                        status.value(), error, message,
+                        request.getMethod() + " " + request.getRequestURI());
                 return new ResponseEntity<>(body, status);
+                } catch (Throwable t) {
+                // Filet de sécurité : si ErrorResponse elle-même n'est pas chargeable
+                // (NoClassDefFoundError), on renvoie au moins le bon statut HTTP sans corps.
+                log.error("Impossible de construire ErrorResponse (classpath incomplet ?) : {}",
+                        t.getMessage(), t);
+                return ResponseEntity.status(status).build();
+                }
         }
 
-        private ResponseEntity<ValidationErrorResponse> buildValidationError(HttpStatus status, String error, String message, HttpServletRequest request, Map<String, String> fieldErrors) {
-                ValidationErrorResponse body = new ValidationErrorResponse(status.value(), error, message, request.getMethod() + " " + request.getRequestURI(), fieldErrors);
+        private ResponseEntity<ValidationErrorResponse> buildValidationError(
+                HttpStatus status, String error, String message,
+                HttpServletRequest request, Map<String, String> fieldErrors) {
+                try {
+                ValidationErrorResponse body = new ValidationErrorResponse(
+                        status.value(), error, message,
+                        request.getMethod() + " " + request.getRequestURI(), fieldErrors);
                 return new ResponseEntity<>(body, status);
+                } catch (Throwable t) {
+                log.error("Impossible de construire ValidationErrorResponse : {}", t.getMessage(), t);
+                return ResponseEntity.status(status).build();
+                }
         }
 
         // =====================================================================================
         // CLASSIFICATION DES ERREURS DE LICENCE
         // =====================================================================================
 
-        /** Résultat de la classification d'une erreur de licence. */
         private record LicenseErrorInfo(HttpStatus status, String title, String message) {}
 
-        /**
-         * Classe une erreur de licence à partir du message brut, pour renvoyer un statut HTTP
-         * et un libellé adaptés au cas réel.
-         */
         private LicenseErrorInfo classifyLicenseError(String rawMessage) {
                 String msg = rawMessage == null ? "" : rawMessage;
                 String lower = msg.toLowerCase();
 
-                // --- 400 Bad Request : clé malformée ---
                 if (lower.contains("clé vide")
                         || lower.contains("clé nulle")
                         || lower.contains("token invalide")
@@ -142,76 +157,87 @@ public class GlobalExceptionHandler {
                         || lower.contains("payload invalide")
                         || lower.contains("base64url invalide")
                         || lower.contains("version de payload non supportée")) {
-                        return new LicenseErrorInfo(
-                                HttpStatus.BAD_REQUEST,
-                                "Clé de licence invalide",
-                                "La clé de licence fournie est malformée ou incomplète.");
+                return new LicenseErrorInfo(
+                        HttpStatus.BAD_REQUEST,
+                        "Clé de licence invalide",
+                        "La clé de licence fournie est malformée ou incomplète.");
                 }
 
-                // --- 401 Unauthorized : signature invalide, clé non reconnue ---
                 if (lower.contains("signature invalide")
                         || lower.contains("clé non reconnue")
                         || lower.contains("licence corrompue")) {
-                        return new LicenseErrorInfo(
-                                HttpStatus.UNAUTHORIZED,
-                                "Licence non reconnue",
-                                "La signature de la licence est invalide. La clé n'a pas été émise par cet organisme "
-                                        + "ou a été altérée.");
+                return new LicenseErrorInfo(
+                        HttpStatus.UNAUTHORIZED,
+                        "Licence non reconnue",
+                        "La signature de la licence est invalide. La clé n'a pas été émise par cet organisme "
+                                + "ou a été altérée.");
                 }
 
-                // --- 409 Conflict : déjà activée ---
                 if (lower.contains("déjà activée")) {
-                        return new LicenseErrorInfo(
-                                HttpStatus.CONFLICT,
-                                "Licence déjà activée",
-                                "Cette licence a déjà été activée. Une licence ne peut être activée qu'une seule fois.");
+                return new LicenseErrorInfo(
+                        HttpStatus.CONFLICT,
+                        "Licence déjà activée",
+                        "Cette licence a déjà été activée. Une licence ne peut être activée qu'une seule fois.");
                 }
 
-                // --- 410 Gone : expirée ou fenêtre d'activation dépassée ---
                 if (lower.contains("délai d'activation dépassé")
                         || lower.contains("fenêtre d'activation dépassée")) {
-                        return new LicenseErrorInfo(
-                                HttpStatus.GONE,
-                                "Délai d'activation dépassé",
-                                "Le délai d'activation d'1 heure après émission est écoulé. "
-                                        + "Cette licence est définitivement inutilisable. Demandez-en une nouvelle.");
+                return new LicenseErrorInfo(
+                        HttpStatus.GONE,
+                        "Délai d'activation dépassé",
+                        "Le délai d'activation d'1 heure après émission est écoulé. "
+                                + "Cette licence est définitivement inutilisable. Demandez-en une nouvelle.");
                 }
                 if (lower.contains("licence a expiré")
                         || lower.contains("licence expirée")) {
-                        return new LicenseErrorInfo(
-                                HttpStatus.GONE,
-                                "Licence expirée",
-                                "La date d'expiration de cette licence est dépassée.");
+                return new LicenseErrorInfo(
+                        HttpStatus.GONE,
+                        "Licence expirée",
+                        "La date d'expiration de cette licence est dépassée.");
                 }
 
-                // --- 403 Forbidden : révoquée, aucune licence active ---
                 if (lower.contains("révoquée")
                         || lower.contains("aucune licence active")) {
-                        return new LicenseErrorInfo(
-                                HttpStatus.FORBIDDEN,
-                                "Licence non valide",
-                                msg);
+                return new LicenseErrorInfo(
+                        HttpStatus.FORBIDDEN,
+                        "Licence non valide",
+                        msg);
                 }
 
-                // --- 500 : erreur de configuration côté serveur ---
+                // -----------------------------------------------------------------------------
+                // ⚠️ CORRECTIF — séparation des erreurs de CONFIGURATION (503, transitoire,
+                //    actionnable côté ops) et des incohérences INTERNES (500, bug/donnée corrompue).
+                // -----------------------------------------------------------------------------
+
+                // Config crypto incomplète (clé privée non chargée, etc.) → 503 Service Unavailable
                 if (lower.contains("clé privée n'est pas chargée")
+                        || lower.contains("clé privée absente")
+                        || lower.contains("private key not loaded")
                         || lower.contains("configuration cryptographique invalide")
-                        || lower.contains("hors plage uint32")
-                        || lower.contains("signature ed25519 de taille inattendue")) {
-                        return new LicenseErrorInfo(
-                                HttpStatus.INTERNAL_SERVER_ERROR,
-                                "Erreur de configuration",
-                                "Le service de licence est mal configuré. Contactez un administrateur.");
+                        || lower.contains("crypto configuration invalid")) {
+                return new LicenseErrorInfo(
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        "Service de licence indisponible",
+                        "Le service de licence est temporairement indisponible : "
+                                + "la configuration cryptographique du serveur est incomplète. "
+                                + "Contactez un administrateur ou réessayez dans quelques minutes.");
                 }
 
-                // --- Défaut : 400 générique ---
+                // Incohérence interne (bug / donnée corrompue) → 500 Internal Server Error
+                if (lower.contains("hors plage uint32")
+                        || lower.contains("signature ed25519 de taille inattendue")) {
+                return new LicenseErrorInfo(
+                        HttpStatus.INTERNAL_SERVER_ERROR,
+                        "Erreur de configuration",
+                        "Le service de licence a rencontré une incohérence interne.");
+                }
+
                 return new LicenseErrorInfo(
                         HttpStatus.BAD_REQUEST,
                         "Erreur de licence",
                         msg.isBlank() ? "Impossible de traiter la licence." : msg);
         }
 
-        /** Détermine si un message d'exception concerne une licence ou une clé de licence. */
         private boolean isLicenseRelated(String message) {
                 if (message == null) return false;
                 String lower = message.toLowerCase();
@@ -228,156 +254,178 @@ public class GlobalExceptionHandler {
         // CLASSIFICATION DES ERREURS MÉTIER (règles de gestion)
         // =====================================================================================
 
-        /** Résultat de la classification d'une erreur métier. */
         private record BusinessErrorInfo(HttpStatus status, String title, String message) {}
 
         /**
-         * Classe une erreur MÉTIER à partir du message brut.
-         * <p>Ne concerne QUE les règles de gestion (facture vide, non certifiée, déjà
-         * certifiée, annulée, exercice clos, données de facture invalides…) —
-         * pas les licences, pas le MCF, pas les erreurs techniques.</p>
-         *
-         * @return une {@link BusinessErrorInfo}, ou {@code null} si le message ne correspond
-         *         à aucune règle métier connue.
+         * ⭐ Classe une erreur MÉTIER à partir du message brut.
          */
         private BusinessErrorInfo classifyBusinessError(String rawMessage) {
                 if (rawMessage == null || rawMessage.isBlank()) return null;
                 String lower = rawMessage.toLowerCase();
 
-                // ─────────────────────────────────────────────────────────────────────────────
-                // 1. Facture vide / sans ligne → 400 BAD REQUEST
-                // ─────────────────────────────────────────────────────────────────────────────
+                // 0. Messages réglementaires : "Exigence 2.24 : ..." → 422
+                if (lower.startsWith("exigence ")
+                        || lower.contains("exigence 2.")
+                        || lower.contains("exigence 3.")) {
+                return new BusinessErrorInfo(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        "Règle réglementaire violée",
+                        rawMessage);
+                }
+
+                // 0.bis Montants strictement positifs → 422
+                if (lower.contains("strictement positif")
+                        || lower.contains("strictement positive")
+                        || lower.contains("doit être supérieur à zéro")
+                        || lower.contains("doit être supérieure à zéro")
+                        || (lower.contains("montant") && lower.contains("positif"))
+                        || (lower.contains("total") && lower.contains("positif"))) {
+                return new BusinessErrorInfo(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        "Montant invalide",
+                        "Le montant total TTC et le montant TTC de chaque ligne doivent être strictement "
+                                + "positifs. Vérifiez les quantités et les prix unitaires avant de valider.");
+                }
+
+                // 1. Facture vide / sans ligne → 400
                 if (lower.contains("au moins une ligne")
                         || lower.contains("doit contenir au moins une ligne")
                         || lower.contains("facture vide")
                         || lower.contains("aucune ligne")
                         || lower.contains("sans ligne")) {
-                        return new BusinessErrorInfo(
-                                HttpStatus.BAD_REQUEST,
-                                "Facture vide",
-                                "Une facture doit contenir au moins une ligne d'article. "
-                                        + "Veuillez ajouter au moins une ligne avant de valider.");
+                return new BusinessErrorInfo(
+                        HttpStatus.BAD_REQUEST,
+                        "Facture vide",
+                        "Une facture doit contenir au moins une ligne d'article. "
+                                + "Veuillez ajouter au moins une ligne avant de valider.");
                 }
 
-                // ─────────────────────────────────────────────────────────────────────────────
-                // 2. Facture non imprimable (ni certifiée ni duplicata) → 422
-                // ─────────────────────────────────────────────────────────────────────────────
+                // 2. Facture non imprimable → 422
                 if (lower.contains("ni certifiée ni un duplicata")
                         || lower.contains("impression refusée")
                         || lower.contains("facture non certifiée")
                         || lower.contains("n'est pas certifiée")) {
-                        return new BusinessErrorInfo(
-                                HttpStatus.UNPROCESSABLE_ENTITY,
-                                "Facture non imprimable",
-                                "Cette facture ne peut pas être imprimée car elle n'est ni certifiée ni un duplicata. "
-                                        + "Veuillez d'abord la certifier auprès du MCF.");
+                return new BusinessErrorInfo(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        "Facture non imprimable",
+                        "Cette facture ne peut pas être imprimée car elle n'est ni certifiée ni un duplicata. "
+                                + "Veuillez d'abord la certifier auprès du MCF.");
                 }
 
-                // ─────────────────────────────────────────────────────────────────────────────
                 // 3. Facture déjà certifiée → 409
-                // ─────────────────────────────────────────────────────────────────────────────
                 if (lower.contains("facture déjà certifiée")
                         || lower.contains("invoice already certified")) {
-                        return new BusinessErrorInfo(
-                                HttpStatus.CONFLICT,
-                                "Facture déjà certifiée",
-                                "Cette facture a déjà été certifiée. Aucune nouvelle certification n'est nécessaire.");
+                return new BusinessErrorInfo(
+                        HttpStatus.CONFLICT,
+                        "Facture déjà certifiée",
+                        "Cette facture a déjà été certifiée. Aucune nouvelle certification n'est nécessaire.");
                 }
 
-                // ─────────────────────────────────────────────────────────────────────────────
                 // 4. Facture annulée / verrouillée / supprimée → 403
-                // ─────────────────────────────────────────────────────────────────────────────
                 if (lower.contains("facture annulée")
                         || lower.contains("facture verrouillée")
                         || lower.contains("facture supprimée")) {
-                        return new BusinessErrorInfo(
-                                HttpStatus.FORBIDDEN,
-                                "Opération interdite",
-                                rawMessage);
+                return new BusinessErrorInfo(
+                        HttpStatus.FORBIDDEN,
+                        "Opération interdite",
+                        rawMessage);
                 }
 
-                // ─────────────────────────────────────────────────────────────────────────────
                 // 5. Exercice comptable clos → 422
-                // ─────────────────────────────────────────────────────────────────────────────
                 if (lower.contains("exercice clos")
                         || lower.contains("exercice comptable fermé")) {
-                        return new BusinessErrorInfo(
-                                HttpStatus.UNPROCESSABLE_ENTITY,
-                                "Exercice comptable clos",
-                                "Aucune opération n'est possible sur un exercice comptable clos.");
+                return new BusinessErrorInfo(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        "Exercice comptable clos",
+                        "Aucune opération n'est possible sur un exercice comptable clos.");
                 }
 
-                // ─────────────────────────────────────────────────────────────────────────────
-                // 6. ⭐ Montants non calculés avant sauvegarde (callback @PrePersist) → 422
-                //     Levé par InvoiceLine.validate()
-                // ─────────────────────────────────────────────────────────────────────────────
+                // 6. Stock insuffisant → 422
+                if (lower.contains("stock insuffisant")
+                        || lower.contains("stock disponible")
+                        || (lower.contains("stock") && lower.contains("insuffisant"))) {
+                return new BusinessErrorInfo(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        "Stock insuffisant",
+                        rawMessage);
+                }
+
+                // 7. Aucun contribuable / point de vente associé → 422
+                if (lower.startsWith("aucun ")
+                        || lower.startsWith("aucune ")) {
+                return new BusinessErrorInfo(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        "Configuration incomplète",
+                        rawMessage);
+                }
+
+                // 8. TVA obligatoire par ligne → 422
+                if (lower.contains("taux de tva est obligatoire")
+                        || lower.contains("obligatoire pour chaque ligne")
+                        || (lower.contains("tva") && lower.contains("obligatoire"))) {
+                return new BusinessErrorInfo(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        "TVA manquante",
+                        "Le taux de TVA est obligatoire pour chaque ligne de facture. "
+                                + "Veuillez renseigner le taux via l'article, le groupe de taxe ou manuellement.");
+                }
+
+                // 9. Montants non calculés avant sauvegarde → 422
                 if (lower.contains("montants doivent être calculés")
                         || lower.contains("montants doivent etre calcules")
                         || lower.contains("appelez invoicecalculationservice")
                         || (lower.contains("montant") && lower.contains("calcul") && lower.contains("avant"))) {
-                        return new BusinessErrorInfo(
-                                HttpStatus.UNPROCESSABLE_ENTITY,
-                                "Montants non calculés",
-                                "Les montants de la facture doivent être calculés par InvoiceCalculationService "
-                                        + "avant toute sauvegarde. Veuillez relancer le calcul des totaux puis réessayer.");
+                return new BusinessErrorInfo(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        "Montants non calculés",
+                        "Les montants de la facture doivent être calculés par InvoiceCalculationService "
+                                + "avant toute sauvegarde. Veuillez relancer le calcul des totaux puis réessayer.");
                 }
 
-                // ─────────────────────────────────────────────────────────────────────────────
-                // 7. Montants / totaux incohérents → 422
-                // ─────────────────────────────────────────────────────────────────────────────
+                // 10. Montants / totaux incohérents → 422
                 if (lower.contains("montant") && (lower.contains("négatif") || lower.contains("invalide"))) {
-                        return new BusinessErrorInfo(
-                                HttpStatus.UNPROCESSABLE_ENTITY,
-                                "Montant invalide",
-                                rawMessage);
+                return new BusinessErrorInfo(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        "Montant invalide",
+                        rawMessage);
                 }
                 if (lower.contains("total") && (lower.contains("incohérent") || lower.contains("différent"))) {
-                        return new BusinessErrorInfo(
-                                HttpStatus.UNPROCESSABLE_ENTITY,
-                                "Total incohérent",
-                                rawMessage);
+                return new BusinessErrorInfo(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        "Total incohérent",
+                        rawMessage);
                 }
 
-                // ─────────────────────────────────────────────────────────────────────────────
-                // 8. Taux / remise / TVA invalides → 422
-                // ─────────────────────────────────────────────────────────────────────────────
+                // 11. Taux / remise / TVA invalides → 422
                 if ((lower.contains("taux") || lower.contains("remise") || lower.contains("tva"))
                         && (lower.contains("invalide") || lower.contains("hors") || lower.contains("négatif"))) {
-                        return new BusinessErrorInfo(
-                                HttpStatus.UNPROCESSABLE_ENTITY,
-                                "Valeur invalide",
-                                rawMessage);
+                return new BusinessErrorInfo(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        "Valeur invalide",
+                        rawMessage);
                 }
 
-                // ─────────────────────────────────────────────────────────────────────────────
-                // 9. Client / tiers manquant → 422
-                // ─────────────────────────────────────────────────────────────────────────────
+                // 12. Client / tiers manquant → 422
                 if (lower.contains("client") && (lower.contains("obligatoire") || lower.contains("requis") || lower.contains("manquant"))) {
-                        return new BusinessErrorInfo(
-                                HttpStatus.UNPROCESSABLE_ENTITY,
-                                "Client manquant",
-                                rawMessage);
+                return new BusinessErrorInfo(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        "Client manquant",
+                        rawMessage);
                 }
 
-                // ─────────────────────────────────────────────────────────────────────────────
-                // 10. ⭐ FALLBACK HEURISTIQUE : message qui ressemble à une règle métier
-                // ─────────────────────────────────────────────────────────────────────────────
+                // 13. Fallback heuristique
                 if (looksLikeBusinessRule(lower)) {
-                        return new BusinessErrorInfo(
-                                HttpStatus.UNPROCESSABLE_ENTITY,
-                                "Règle métier violée",
-                                rawMessage);
+                return new BusinessErrorInfo(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        "Règle métier violée",
+                        rawMessage);
                 }
 
                 return null;
         }
 
-        /**
-         * Détecte heuristiquement si un message (déjà en minuscules) ressemble à une règle
-         * métier plutôt qu'à une erreur technique.
-         */
         private boolean looksLikeBusinessRule(String lowerMsg) {
-                boolean startsWithArticle =
+                boolean startsWithBusinessWord =
                         lowerMsg.startsWith("la ")
                                 || lowerMsg.startsWith("le ")
                                 || lowerMsg.startsWith("les ")
@@ -387,9 +435,17 @@ public class GlobalExceptionHandler {
                                 || lowerMsg.startsWith("des ")
                                 || lowerMsg.startsWith("cette ")
                                 || lowerMsg.startsWith("ce ")
-                                || lowerMsg.startsWith("ces ");
+                                || lowerMsg.startsWith("ces ")
+                                || lowerMsg.startsWith("aucun ")
+                                || lowerMsg.startsWith("aucune ")
+                                || lowerMsg.startsWith("exigence ")
+                                || lowerMsg.startsWith("stock ")
+                                || lowerMsg.startsWith("facture ")
+                                || lowerMsg.startsWith("client ")
+                                || lowerMsg.startsWith("montant ")
+                                || lowerMsg.startsWith("total ");
 
-                if (!startsWithArticle) return false;
+                if (!startsWithBusinessWord) return false;
 
                 return lowerMsg.contains(" doit ")
                         || lowerMsg.contains(" ne peut ")
@@ -405,7 +461,14 @@ public class GlobalExceptionHandler {
                         || lowerMsg.contains(" incohérent")
                         || lowerMsg.contains(" déjà ")
                         || lowerMsg.contains(" manquant")
-                        || lowerMsg.contains(" manquante");
+                        || lowerMsg.contains(" manquante")
+                        || lowerMsg.contains(" strictement positif")
+                        || lowerMsg.contains(" strictement positive")
+                        || lowerMsg.contains(" insuffisant")
+                        || lowerMsg.contains(" insuffisante")
+                        || lowerMsg.contains(" associé")
+                        || lowerMsg.contains(" associée")
+                        || lowerMsg.contains(" introuvable");
         }
 
         // =====================================================================================
@@ -414,7 +477,7 @@ public class GlobalExceptionHandler {
 
         private String extractFieldPath(JsonMappingException jme) {
                 if (jme.getPath() == null || jme.getPath().isEmpty()) {
-                        return "(racine)";
+                return "(racine)";
                 }
                 return jme.getPath().stream()
                         .map(Reference::getFieldName)
@@ -425,38 +488,38 @@ public class GlobalExceptionHandler {
 
         private String buildFormatErrorMessage(String field, String value, Class<?> target) {
                 if (target == null) {
-                        return String.format("La valeur '%s' du champ '%s' a un format invalide.", value, field);
+                return String.format("La valeur '%s' du champ '%s' a un format invalide.", value, field);
                 }
                 return switch (target.getSimpleName()) {
-                        case "LocalDate" -> String.format(
-                                "Le champ '%s' : la valeur '%s' n'est pas une date valide. "
-                                        + "Format attendu : yyyy-MM-dd (ex: 2026-09-03).",
-                                field, value);
-                        case "LocalDateTime" -> String.format(
-                                "Le champ '%s' : la valeur '%s' n'est pas une date-heure valide. "
-                                        + "Format attendu : ISO-8601 'yyyy-MM-dd'T'HH:mm:ss' "
-                                        + "(ex: 2026-09-03T00:00:00).",
-                                field, value);
-                        case "LocalTime" -> String.format(
-                                "Le champ '%s' : la valeur '%s' n'est pas une heure valide. "
-                                        + "Format attendu : HH:mm:ss (ex: 14:30:00).",
-                                field, value);
-                        case "Instant", "OffsetDateTime", "ZonedDateTime" -> String.format(
-                                "Le champ '%s' : la valeur '%s' n'est pas un instant valide. "
-                                        + "Format attendu : ISO-8601 avec fuseau (ex: 2026-09-03T00:00:00Z).",
-                                field, value);
-                        case "UUID" -> String.format(
-                                "Le champ '%s' : la valeur '%s' n'est pas un UUID valide.", field, value);
-                        case "Integer", "Long", "Short", "Byte", "BigInteger" -> String.format(
-                                "Le champ '%s' : la valeur '%s' n'est pas un nombre entier valide.", field, value);
-                        case "Double", "Float", "BigDecimal" -> String.format(
-                                "Le champ '%s' : la valeur '%s' n'est pas un nombre décimal valide.", field, value);
-                        case "Boolean" -> String.format(
-                                "Le champ '%s' : la valeur '%s' n'est pas un booléen valide (true/false).",
-                                field, value);
-                        default -> String.format(
-                                "Le champ '%s' : la valeur '%s' n'est pas convertible en %s.",
-                                field, value, target.getSimpleName());
+                case "LocalDate" -> String.format(
+                        "Le champ '%s' : la valeur '%s' n'est pas une date valide. "
+                                + "Format attendu : yyyy-MM-dd (ex: 2026-09-03).",
+                        field, value);
+                case "LocalDateTime" -> String.format(
+                        "Le champ '%s' : la valeur '%s' n'est pas une date-heure valide. "
+                                + "Format attendu : ISO-8601 'yyyy-MM-dd'T'HH:mm:ss' "
+                                + "(ex: 2026-09-03T00:00:00).",
+                        field, value);
+                case "LocalTime" -> String.format(
+                        "Le champ '%s' : la valeur '%s' n'est pas une heure valide. "
+                                + "Format attendu : HH:mm:ss (ex: 14:30:00).",
+                        field, value);
+                case "Instant", "OffsetDateTime", "ZonedDateTime" -> String.format(
+                        "Le champ '%s' : la valeur '%s' n'est pas un instant valide. "
+                                + "Format attendu : ISO-8601 avec fuseau (ex: 2026-09-03T00:00:00Z).",
+                        field, value);
+                case "UUID" -> String.format(
+                        "Le champ '%s' : la valeur '%s' n'est pas un UUID valide.", field, value);
+                case "Integer", "Long", "Short", "Byte", "BigInteger" -> String.format(
+                        "Le champ '%s' : la valeur '%s' n'est pas un nombre entier valide.", field, value);
+                case "Double", "Float", "BigDecimal" -> String.format(
+                        "Le champ '%s' : la valeur '%s' n'est pas un nombre décimal valide.", field, value);
+                case "Boolean" -> String.format(
+                        "Le champ '%s' : la valeur '%s' n'est pas un booléen valide (true/false).",
+                        field, value);
+                default -> String.format(
+                        "Le champ '%s' : la valeur '%s' n'est pas convertible en %s.",
+                        field, value, target.getSimpleName());
                 };
         }
 
@@ -472,21 +535,21 @@ public class GlobalExceptionHandler {
                 String message;
 
                 if (rootCause instanceof org.hibernate.exception.ConstraintViolationException cve) {
-                        String constraintName = cve.getConstraintName();
-                        String detail = cve.getSQLException().getMessage();
-                        String field = extraireChamp(detail);
-                        String valeur = extraireValeur(detail);
+                String constraintName = cve.getConstraintName();
+                String detail = cve.getSQLException().getMessage();
+                String field = extraireChamp(detail);
+                String valeur = extraireValeur(detail);
 
-                        if (field != null) {
-                                message = String.format("La valeur '%s' existe déjà pour le champ '%s' (contrainte: %s)",
-                                        valeur != null ? valeur : "?", field, constraintName);
-                        } else {
-                                message = String.format("Violation de la contrainte '%s' : %s", constraintName, detail);
-                        }
-                        log.warn("Conflit de données : {}", message);
+                if (field != null) {
+                        message = String.format("La valeur '%s' existe déjà pour le champ '%s' (contrainte: %s)",
+                                valeur != null ? valeur : "?", field, constraintName);
                 } else {
-                        log.warn("Violation d'intégrité : {}", ex.getMessage());
-                        message = "Impossible de traiter la requête : une contrainte d'intégrité a été violée";
+                        message = String.format("Violation de la contrainte '%s' : %s", constraintName, detail);
+                }
+                log.warn("Conflit de données : {}", message);
+                } else {
+                log.warn("Violation d'intégrité : {}", ex.getMessage());
+                message = "Impossible de traiter la requête : une contrainte d'intégrité a été violée";
                 }
 
                 return buildError(HttpStatus.CONFLICT, "Conflit de données", message, request);
@@ -692,126 +755,100 @@ public class GlobalExceptionHandler {
         }
 
         // =====================================================================================
-        // 10. DÉTECTION MCF (par nom de classe — aucun import jSerialComm)
+        // 10. DÉTECTION MCF
         // =====================================================================================
 
-        /** Pattern d'une réponse MCF signalant un échec de commande : "C0h échoué : ..." */
         private static final Pattern MCF_CMD_FAILURE_PATTERN =
                 Pattern.compile("C[0-9A-Fa-f]+h\\s+échoué\\s*:");
 
-        /** Résultat de la classification d'une erreur métier renvoyée par le MCF. */
         private record McfBusinessErrorInfo(HttpStatus status, String title, String message) {}
 
-        /**
-         * Détecte une erreur MÉTIER du MCF (le MCF est joignable, mais rejette la commande).
-         * <p>
-         * Exemples de messages reconnus :
-         * <ul>
-         *   <li>{@code C0h échoué : E:Invoice number cannot be duplicated!}</li>
-         *   <li>{@code Échec de la communication avec le MCF : C0h échoué : E:...}</li>
-         * </ul>
-         * ⚠️ Ce test doit être effectué AVANT {@link #isMcfCommunicationFailure(Throwable)},
-         * car le service MCF préfixe ces réponses par « Échec de la communication avec le MCF ».
-         */
         private boolean isMcfBusinessError(String message) {
                 return message != null && MCF_CMD_FAILURE_PATTERN.matcher(message).find();
         }
 
-        /**
-         * Classe une erreur métier MCF à partir du détail renvoyé après {@code E:} ou {@code W:}.
-         *
-         * @return une {@link McfBusinessErrorInfo} (jamais {@code null}).
-         */
         private McfBusinessErrorInfo classifyMcfBusinessError(String rawMessage) {
                 String detail = rawMessage;
 
                 int idx = rawMessage.indexOf("E:");
                 if (idx < 0) idx = rawMessage.indexOf("W:");
                 if (idx >= 0 && idx + 2 < rawMessage.length()) {
-                        detail = rawMessage.substring(idx + 2).trim();
+                detail = rawMessage.substring(idx + 2).trim();
                 }
 
                 String lower = detail.toLowerCase();
 
-                // --- 409 CONFLICT : numéro de facture déjà certifié ---
                 if (lower.contains("invoice number cannot be duplicated")
                         || lower.contains("invoice number already exists")
                         || lower.contains("duplicated invoice")
                         || (lower.contains("numéro de facture") && lower.contains("dupliqu"))) {
-                        return new McfBusinessErrorInfo(
-                                HttpStatus.CONFLICT,
-                                "Numéro de facture en doublon",
-                                "Ce numéro de facture a déjà été certifié par le MCF. "
-                                        + "Chaque facture doit posséder un numéro unique. "
-                                        + "Veuillez corriger le numéro et relancer la certification.");
+                return new McfBusinessErrorInfo(
+                        HttpStatus.CONFLICT,
+                        "Numéro de facture en doublon",
+                        "Ce numéro de facture a déjà été certifié par le MCF. "
+                                + "Chaque facture doit posséder un numéro unique. "
+                                + "Veuillez corriger le numéro et relancer la certification.");
                 }
 
-                // --- 404 NOT_FOUND : facture inconnue du MCF ---
                 if (lower.contains("invoice not found")
                         || lower.contains("facture introuvable")) {
-                        return new McfBusinessErrorInfo(
-                                HttpStatus.NOT_FOUND,
-                                "Facture introuvable",
-                                "La facture référencée n'existe pas dans le MCF.");
+                return new McfBusinessErrorInfo(
+                        HttpStatus.NOT_FOUND,
+                        "Facture introuvable",
+                        "La facture référencée n'existe pas dans le MCF.");
                 }
 
-                // --- 422 UNPROCESSABLE_ENTITY : signature / sceau invalide ---
                 if (lower.contains("invalid signature")
                         || lower.contains("signature invalide")
                         || lower.contains("seal invalid")
                         || lower.contains("sceau invalide")) {
-                        return new McfBusinessErrorInfo(
-                                HttpStatus.UNPROCESSABLE_ENTITY,
-                                "Signature invalide",
-                                "La signature ou le sceau de la facture n'a pas été accepté par le MCF.");
+                return new McfBusinessErrorInfo(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        "Signature invalide",
+                        "La signature ou le sceau de la facture n'a pas été accepté par le MCF.");
                 }
 
-                // --- 422 UNPROCESSABLE_ENTITY : données de facture invalides ---
                 if (lower.contains("invalid invoice")
                         || lower.contains("invalid data")
                         || lower.contains("données invalides")) {
-                        return new McfBusinessErrorInfo(
-                                HttpStatus.UNPROCESSABLE_ENTITY,
-                                "Données de facture invalides",
-                                detail);
+                return new McfBusinessErrorInfo(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        "Données de facture invalides",
+                        detail);
                 }
 
-                // --- Défaut : 422 — le MCF a compris la commande mais la refuse ---
                 return new McfBusinessErrorInfo(
                         HttpStatus.UNPROCESSABLE_ENTITY,
                         "Erreur de certification MCF",
                         detail.isBlank() ? rawMessage : detail);
         }
 
-        /**
-         * Détecte une vraie panne de communication avec le MCF (port série, timeout, matériel absent).
-         */
         private boolean isMcfCommunicationFailure(Throwable ex) {
                 Throwable current = ex;
                 while (current != null) {
-                        String className = current.getClass().getName();
-                        if (className.startsWith("com.fazecast.jSerialComm.SerialPort")) {
-                                return true;
+                String className = current.getClass().getName();
+                if (className.startsWith("com.fazecast.jSerialComm.SerialPort")) {
+                        return true;
+                }
+                String message = current.getMessage();
+                if (message != null) {
+                        if (isMcfBusinessError(message)) {
+                        return false;
                         }
-                        String message = current.getMessage();
-                        if (message != null) {
-                                if (isMcfBusinessError(message)) {
-                                        return false;
-                                }
-                                String lower = message.toLowerCase();
-                                if (lower.contains("échec de la communication avec le mcf")
-                                        || lower.contains("mcf non joignable")
-                                        || lower.contains("mcf injoignable")
-                                        || lower.contains("mcf inaccessible")
-                                        || lower.contains("serial port")
-                                        || lower.contains("serialport")
-                                        || lower.contains("port descriptor")
-                                        || lower.contains("timeout")
-                                        || lower.contains("timed out")) {
-                                        return true;
-                                }
+                        String lower = message.toLowerCase();
+                        if (lower.contains("échec de la communication avec le mcf")
+                                || lower.contains("mcf non joignable")
+                                || lower.contains("mcf injoignable")
+                                || lower.contains("mcf inaccessible")
+                                || lower.contains("serial port")
+                                || lower.contains("serialport")
+                                || lower.contains("port descriptor")
+                                || lower.contains("timeout")
+                                || lower.contains("timed out")) {
+                        return true;
                         }
-                        current = current.getCause();
+                }
+                current = current.getCause();
                 }
                 return false;
         }
@@ -837,9 +874,9 @@ public class GlobalExceptionHandler {
         @ExceptionHandler(ResourceAccessException.class)
         public ResponseEntity<ErrorResponse> handleResourceAccessException(ResourceAccessException ex, HttpServletRequest request) {
                 if (ex.getCause() instanceof InterruptedException) {
-                        log.warn("Requête externe interrompue (timeout) : {}", ex.getMessage());
-                        return buildError(HttpStatus.REQUEST_TIMEOUT, "Délai d'attente dépassé",
-                                "Le service externe a mis trop de temps à répondre. Veuillez réessayer.", request);
+                log.warn("Requête externe interrompue (timeout) : {}", ex.getMessage());
+                return buildError(HttpStatus.REQUEST_TIMEOUT, "Délai d'attente dépassé",
+                        "Le service externe a mis trop de temps à répondre. Veuillez réessayer.", request);
                 }
                 log.error("Erreur d'accès à une ressource externe : {}", ex.getMessage(), ex);
                 return buildError(HttpStatus.BAD_GATEWAY, "Erreur de communication",
@@ -858,28 +895,22 @@ public class GlobalExceptionHandler {
                 return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur de composition du message", ex.getMessage(), request);
         }
 
-        /**
-         * Requête invalide (argument, format, base64...).
-         */
         @ExceptionHandler(IllegalArgumentException.class)
         public ResponseEntity<ErrorResponse> handleIllegalArgumentException(IllegalArgumentException ex, HttpServletRequest request) {
                 String msg = ex.getMessage();
 
-                // 1. Licence
                 if (isLicenseRelated(msg)) {
-                        LicenseErrorInfo info = classifyLicenseError(msg);
-                        log.warn("Erreur de licence (IllegalArgumentException) : {} → {}", msg, info.status());
-                        return buildError(info.status(), info.title(), info.message(), request);
+                LicenseErrorInfo info = classifyLicenseError(msg);
+                log.warn("Erreur de licence (IllegalArgumentException) : {} → {}", msg, info.status());
+                return buildError(info.status(), info.title(), info.message(), request);
                 }
 
-                // 2. Règle métier
                 BusinessErrorInfo businessInfo = classifyBusinessError(msg);
                 if (businessInfo != null) {
-                        log.warn("Règle métier violée (IllegalArgumentException) : {} → {}", msg, businessInfo.status());
-                        return buildError(businessInfo.status(), businessInfo.title(), businessInfo.message(), request);
+                log.warn("Règle métier violée (IllegalArgumentException) : {} → {}", msg, businessInfo.status());
+                return buildError(businessInfo.status(), businessInfo.title(), businessInfo.message(), request);
                 }
 
-                // 3. Défaut
                 log.warn("Requête invalide : {}", msg);
                 return buildError(HttpStatus.BAD_REQUEST, "Paramètre invalide", msg, request);
         }
@@ -913,9 +944,6 @@ public class GlobalExceptionHandler {
                 return buildError(HttpStatus.BAD_REQUEST, "Type de paramètre invalide", message, request);
         }
 
-        /**
-         * Erreur de désérialisation du corps de requête.
-         */
         @ExceptionHandler(HttpMessageNotReadableException.class)
         public ResponseEntity<ValidationErrorResponse> handleHttpMessageNotReadable(
                 HttpMessageNotReadableException ex, HttpServletRequest request) {
@@ -923,56 +951,52 @@ public class GlobalExceptionHandler {
                 Throwable cause = ex.getCause();
                 Map<String, String> fieldErrors = new HashMap<>();
 
-                // 1) Format d'un champ précis
                 if (cause instanceof InvalidFormatException ife) {
-                        String field = extractFieldPath(ife);
-                        String value = String.valueOf(ife.getValue());
-                        Class<?> target = ife.getTargetType();
+                String field = extractFieldPath(ife);
+                String value = String.valueOf(ife.getValue());
+                Class<?> target = ife.getTargetType();
 
-                        String detail = buildFormatErrorMessage(field, value, target);
-                        fieldErrors.put(field, detail);
+                String detail = buildFormatErrorMessage(field, value, target);
+                fieldErrors.put(field, detail);
 
-                        log.warn("Corps de requête illisible — champ '{}' = '{}' (cible : {})",
-                                field, value, target != null ? target.getSimpleName() : "?");
+                log.warn("Corps de requête illisible — champ '{}' = '{}' (cible : {})",
+                        field, value, target != null ? target.getSimpleName() : "?");
 
-                        return buildValidationError(HttpStatus.BAD_REQUEST,
-                                "Format de données invalide",
-                                "Un ou plusieurs champs ont un format incorrect.",
-                                request, fieldErrors);
+                return buildValidationError(HttpStatus.BAD_REQUEST,
+                        "Format de données invalide",
+                        "Un ou plusieurs champs ont un format incorrect.",
+                        request, fieldErrors);
                 }
 
-                // 2) Type incompatible sans erreur de format
                 if (cause instanceof MismatchedInputException mie) {
-                        String field = extractFieldPath(mie);
-                        Class<?> target = mie.getTargetType();
+                String field = extractFieldPath(mie);
+                Class<?> target = mie.getTargetType();
 
-                        String detail = String.format(
-                                "Le champ '%s' doit être de type %s.",
-                                field, target != null ? target.getSimpleName() : "attendu");
-                        fieldErrors.put(field, detail);
+                String detail = String.format(
+                        "Le champ '%s' doit être de type %s.",
+                        field, target != null ? target.getSimpleName() : "attendu");
+                fieldErrors.put(field, detail);
 
-                        log.warn("Type incompatible — {}", detail);
+                log.warn("Type incompatible — {}", detail);
 
-                        return buildValidationError(HttpStatus.BAD_REQUEST,
-                                "Type de données invalide",
-                                "Un ou plusieurs champs ont un type incorrect.",
-                                request, fieldErrors);
+                return buildValidationError(HttpStatus.BAD_REQUEST,
+                        "Type de données invalide",
+                        "Un ou plusieurs champs ont un type incorrect.",
+                        request, fieldErrors);
                 }
 
-                // 3) JSON syntaxiquement malformé
                 if (cause instanceof JsonParseException jpe) {
-                        String detail = jpe.getOriginalMessage();
-                        fieldErrors.put("(corps)", detail);
+                String detail = jpe.getOriginalMessage();
+                fieldErrors.put("(corps)", detail);
 
-                        log.warn("JSON malformé : {}", detail);
+                log.warn("JSON malformé : {}", detail);
 
-                        return buildValidationError(HttpStatus.BAD_REQUEST,
-                                "JSON malformé",
-                                "Le corps de la requête n'est pas un JSON valide.",
-                                request, fieldErrors);
+                return buildValidationError(HttpStatus.BAD_REQUEST,
+                        "JSON malformé",
+                        "Le corps de la requête n'est pas un JSON valide.",
+                        request, fieldErrors);
                 }
 
-                // 4) Fallback
                 String raw = ex.getMostSpecificCause().getMessage();
                 fieldErrors.put("(corps)", raw);
 
@@ -993,123 +1017,107 @@ public class GlobalExceptionHandler {
         @ExceptionHandler(AuthenticationException.class)
         public ResponseEntity<ErrorResponse> handleAuthentication(AuthenticationException ex, HttpServletRequest request) {
                 log.warn("Authentification échouée : {}", ex.getMessage());
+                if (request.getRequestURI().endsWith("/auth/login")) {
+                return buildError(HttpStatus.UNAUTHORIZED, "Échec d'authentification",
+                        "Identifiant ou mot de passe incorrect.", request);
+                }
                 return buildError(HttpStatus.UNAUTHORIZED, "Non authentifié", "Vous devez être authentifié", request);
         }
 
+        // -------------------------------------------------------------------------------------
+        // ⚠️ CORRECTIF — Ajout du header Retry-After pour les 503 (config crypto incomplète)
+        // -------------------------------------------------------------------------------------
+        @ExceptionHandler(LicenseRequiredException.class)
+        public ResponseEntity<ErrorResponse> handleLicenseRequired(
+                LicenseRequiredException ex, HttpServletRequest request) {
+
+                LicenseErrorInfo info = classifyLicenseError(ex.getMessage());
+                log.warn("Accès refusé faute de licence valide [{} {}] : {} → {}",
+                        request.getMethod(), request.getRequestURI(), ex.getMessage(), info.status());
+
+                ResponseEntity.BodyBuilder builder = ResponseEntity.status(info.status());
+
+                // Si le service est simplement en cours de reconfiguration, on invite le client à réessayer.
+                if (info.status() == HttpStatus.SERVICE_UNAVAILABLE) {
+                builder.header("Retry-After", "60");
+                }
+
+                ErrorResponse body = new ErrorResponse(
+                        info.status().value(),
+                        info.title(),
+                        info.message(),
+                        request.getMethod() + " " + request.getRequestURI());
+
+                return builder.body(body);
+        }
+
         // =====================================================================================
-        // ⭐ 12. GESTION DES ERREURS D'ACCÈS AUX DONNÉES (AVEC DÉTECTION MÉTIER ENCAPSULÉE)
+        // 12. GESTION DES ERREURS D'ACCÈS AUX DONNÉES (AVEC DÉTECTION MÉTIER ENCAPSULÉE)
         // =====================================================================================
 
-        /**
-         * Handler spécifique pour {@link InvalidDataAccessApiUsageException}.
-         * <p>
-         * Cette exception est levée par Spring/Hibernate lorsqu'une opération JPA est
-         * utilisée de manière incorrecte — c'est notamment le cas quand un callback
-         * {@code @PrePersist} / {@code @PreUpdate} (ex: {@code InvoiceLine.validate()})
-         * lance une {@link IllegalStateException} ou une {@link IllegalArgumentException}.
-         * <p>
-         * On délègue à {@link #handleDataAccessException(DataAccessException, HttpServletRequest)}
-         * pour appliquer la même logique de classification métier.
-         */
         @ExceptionHandler(InvalidDataAccessApiUsageException.class)
         public ResponseEntity<ErrorResponse> handleInvalidDataAccessApiUsage(
                 InvalidDataAccessApiUsageException ex, HttpServletRequest request) {
                 return handleDataAccessException(ex, request);
         }
 
-        /**
-         * Gestion unifiée des erreurs d'accès aux données.
-         * <p>
-         * ⭐ Point crucial : Spring/Hibernate encapsule souvent une règle MÉTIER dans une
-         * {@link DataAccessException} (ex: {@code InvalidDataAccessApiUsageException} →
-         * {@code IllegalStateException} levée par un {@code @PrePersist}).
-         * <p>
-         * On inspecte donc la <b>cause racine</b> pour :
-         * <ol>
-         *   <li>Détecter les erreurs de LICENCE → statut HTTP adapté.</li>
-         *   <li>Détecter les règles MÉTIER (montants non calculés, facture vide, etc.)
-         *       → 4xx adapté au lieu d'un 500 opaque.</li>
-         *   <li>Sinon → vrai 500 (erreur technique d'accès aux données).</li>
-         * </ol>
-         */
         @ExceptionHandler(DataAccessException.class)
         public ResponseEntity<ErrorResponse> handleDataAccessException(DataAccessException ex, HttpServletRequest request) {
 
-                // 1) Récupérer la cause racine la plus spécifique
                 Throwable root = ex.getMostSpecificCause();
                 String rootMsg = (root != null) ? root.getMessage() : null;
 
-                // 2) Cause racine de type métier : IllegalStateException / IllegalArgumentException
                 if (root instanceof IllegalStateException || root instanceof IllegalArgumentException) {
 
-                        // 2.a) Erreur de licence encapsulée
-                        if (isLicenseRelated(rootMsg)) {
-                                LicenseErrorInfo info = classifyLicenseError(rootMsg);
-                                log.warn("Licence encapsulée dans DataAccessException : {} → {}",
-                                        rootMsg, info.status());
-                                return buildError(info.status(), info.title(), info.message(), request);
-                        }
-
-                        // 2.b) Règle métier encapsulée (ex: montants non calculés)
-                        BusinessErrorInfo businessInfo = classifyBusinessError(rootMsg);
-                        if (businessInfo != null) {
-                                log.warn("Règle métier encapsulée dans DataAccessException : {} → {}",
-                                        rootMsg, businessInfo.status());
-                                return buildError(businessInfo.status(), businessInfo.title(),
-                                        businessInfo.message(), request);
-                        }
+                if (isLicenseRelated(rootMsg)) {
+                        LicenseErrorInfo info = classifyLicenseError(rootMsg);
+                        log.warn("Licence encapsulée dans DataAccessException : {} → {}",
+                                rootMsg, info.status());
+                        return buildError(info.status(), info.title(), info.message(), request);
                 }
 
-                // 2.c) Tenter la classification métier sur le message brut (au cas où
-                //      la cause racine n'est pas une IllegalStateException/IllegalArgumentException)
-                BusinessErrorInfo businessInfo = classifyBusinessError(ex.getMessage());
+                BusinessErrorInfo businessInfo = classifyBusinessError(rootMsg);
                 if (businessInfo != null) {
-                        log.warn("Règle métier détectée dans DataAccessException : {} → {}",
-                                ex.getMessage(), businessInfo.status());
+                        log.warn("Règle métier encapsulée dans DataAccessException : {} → {}",
+                                rootMsg, businessInfo.status());
                         return buildError(businessInfo.status(), businessInfo.title(),
                                 businessInfo.message(), request);
                 }
+                }
 
-                // 3) Fallback : vraie erreur technique d'accès aux données
+                BusinessErrorInfo businessInfo = classifyBusinessError(ex.getMessage());
+                if (businessInfo != null) {
+                log.warn("Règle métier détectée dans DataAccessException : {} → {}",
+                        ex.getMessage(), businessInfo.status());
+                return buildError(businessInfo.status(), businessInfo.title(),
+                        businessInfo.message(), request);
+                }
+
                 log.error("Erreur d'accès aux données : {}", ex.getMessage(), ex);
                 return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur base de données",
                         "Une erreur est survenue lors de l'accès aux données", request);
         }
 
-        /**
-         * IllegalStateException :
-         * <ol>
-         *   <li>Licence → classification dédiée.</li>
-         *   <li>Règle métier connue → 4xx adapté.</li>
-         *   <li>Sinon → 500.</li>
-         * </ol>
-         */
         @ExceptionHandler(IllegalStateException.class)
         public ResponseEntity<ErrorResponse> handleIllegalStateException(IllegalStateException ex, HttpServletRequest request) {
                 String msg = ex.getMessage();
 
-                // 1. Licence
                 if (isLicenseRelated(msg)) {
-                        LicenseErrorInfo info = classifyLicenseError(msg);
-                        log.warn("Erreur de licence (IllegalStateException) : {} → {}", msg, info.status());
-                        return buildError(info.status(), info.title(), info.message(), request);
+                LicenseErrorInfo info = classifyLicenseError(msg);
+                log.warn("Erreur de licence (IllegalStateException) : {} → {}", msg, info.status());
+                return buildError(info.status(), info.title(), info.message(), request);
                 }
 
-                // 2. Règle métier
                 BusinessErrorInfo businessInfo = classifyBusinessError(msg);
                 if (businessInfo != null) {
-                        log.warn("Règle métier violée (IllegalStateException) : {} → {}", msg, businessInfo.status());
-                        return buildError(businessInfo.status(), businessInfo.title(), businessInfo.message(), request);
+                log.warn("Règle métier violée (IllegalStateException) : {} → {}", msg, businessInfo.status());
+                return buildError(businessInfo.status(), businessInfo.title(), businessInfo.message(), request);
                 }
 
-                // 3. Vrai état incohérent du serveur
                 log.error("État illégal : {}", msg, ex);
                 return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur de configuration", msg, request);
         }
 
-        /**
-         * SecurityException : signature de licence invalide / clé non reconnue.
-         */
         @ExceptionHandler(SecurityException.class)
         public ResponseEntity<ErrorResponse> handleSecurityException(SecurityException ex, HttpServletRequest request) {
                 String msg = ex.getMessage();
@@ -1126,45 +1134,37 @@ public class GlobalExceptionHandler {
                 return new ResponseEntity<>(body, ex.getStatusCode());
         }
 
-        /**
-         * Filet de sécurité RuntimeException.
-         */
         @ExceptionHandler(RuntimeException.class)
         public ResponseEntity<ErrorResponse> handleRuntimeException(RuntimeException ex, HttpServletRequest request) {
                 String msg = ex.getMessage();
 
-                // Cas 1 : licence
                 if (isLicenseRelated(msg)) {
-                        LicenseErrorInfo info = classifyLicenseError(msg);
-                        log.warn("RuntimeException licence : {} → {}", msg, info.status());
-                        return buildError(info.status(), info.title(), info.message(), request);
+                LicenseErrorInfo info = classifyLicenseError(msg);
+                log.warn("RuntimeException licence : {} → {}", msg, info.status());
+                return buildError(info.status(), info.title(), info.message(), request);
                 }
 
-                // Cas 2 : règle métier
                 BusinessErrorInfo businessInfo = classifyBusinessError(msg);
                 if (businessInfo != null) {
-                        log.warn("RuntimeException métier : {} → {}", msg, businessInfo.status());
-                        return buildError(businessInfo.status(), businessInfo.title(), businessInfo.message(), request);
+                log.warn("RuntimeException métier : {} → {}", msg, businessInfo.status());
+                return buildError(businessInfo.status(), businessInfo.title(), businessInfo.message(), request);
                 }
 
-                // Cas 3 : erreur MÉTIER MCF
                 if (isMcfBusinessError(msg)) {
-                        McfBusinessErrorInfo info = classifyMcfBusinessError(msg);
-                        log.warn("Erreur métier MCF : {} → {}", msg, info.status());
-                        return buildError(info.status(), info.title(), info.message(), request);
+                McfBusinessErrorInfo info = classifyMcfBusinessError(msg);
+                log.warn("Erreur métier MCF : {} → {}", msg, info.status());
+                return buildError(info.status(), info.title(), info.message(), request);
                 }
 
-                // Cas 4 : MCF injoignable
                 if (isMcfCommunicationFailure(ex)) {
-                        log.warn("MCF injoignable : {}", msg);
-                        return buildError(HttpStatus.SERVICE_UNAVAILABLE, "MCF indisponible",
-                                "La Machine de Certification Fiscale (MCF) est injoignable. "
-                                        + "Vérifiez la configuration du port série/réseau et que le matériel est connecté. "
-                                        + "Détail : " + msg,
-                                request);
+                log.warn("MCF injoignable : {}", msg);
+                return buildError(HttpStatus.SERVICE_UNAVAILABLE, "MCF indisponible",
+                        "La Machine de Certification Fiscale (MCF) est injoignable. "
+                                + "Vérifiez la configuration du port série/réseau et que le matériel est connecté. "
+                                + "Détail : " + msg,
+                        request);
                 }
 
-                // Cas 5 : serveur
                 log.error("Erreur inattendue (RuntimeException) : {}", msg, ex);
                 return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur interne du serveur", msg, request);
         }
@@ -1185,12 +1185,6 @@ public class GlobalExceptionHandler {
         public ResponseEntity<ErrorResponse> handleEntityNotFound(EntityNotFoundException ex, HttpServletRequest request) {
                 log.warn("Entité non trouvée : {}", ex.getMessage());
                 return buildError(HttpStatus.NOT_FOUND, "Ressource introuvable", ex.getMessage(), request);
-        }
-
-        @ExceptionHandler(Exception.class)
-        public ResponseEntity<ErrorResponse> handleGenericException(Exception ex, HttpServletRequest request) {
-                log.error("Exception non gérée : {}", ex.getMessage(), ex);
-                return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur interne du serveur", "Une erreur inattendue s'est produite", request);
         }
 
         @ExceptionHandler(MissingServletRequestPartException.class)
@@ -1233,8 +1227,106 @@ public class GlobalExceptionHandler {
                         request);
         }
 
+        // ⚠️ CORRECTIF D — void → ResponseEntity<Void>, plus sûr vis-à-vis du cycle de réponse
         @ExceptionHandler(ClientAbortException.class)
-        public void handleClientAbort(ClientAbortException ex, HttpServletRequest request) {
-                log.warn("Connexion client interrompue (ClientAbort) : {} {}", request.getMethod(), request.getRequestURI());
+        public ResponseEntity<Void> handleClientAbort(ClientAbortException ex, HttpServletRequest request) {
+                log.warn("Connexion client interrompue (ClientAbort) : {} {} — {}",
+                        request.getMethod(), request.getRequestURI(), ex.getMessage());
+                // Ne pas tenter d'écrire un body : le client a déjà coupé.
+                return ResponseEntity.status(HttpStatus.NO_CONTENT).build();
+        }
+
+        // =====================================================================================
+        // 13. ⚠️ CORRECTIF B — ERREURS JVM (Error / LinkageError / NoClassDefFoundError / OOM)
+        //     Ces handlers interceptent les Throwable qui ne sont PAS des Exception,
+        //     et qui étaient auparavant perdus par handleGenericException.
+        // =====================================================================================
+
+        /**
+         * Cas typique : build partiel / JAR obsolète → une classe référencée à la compilation
+         * n'est pas présente dans le classpath à l'exécution.
+         */
+        @ExceptionHandler(NoClassDefFoundError.class)
+        public ResponseEntity<ErrorResponse> handleNoClassDefFoundError(
+                NoClassDefFoundError ex, HttpServletRequest request) {
+                log.error("❌ Classe manquante à l'exécution : {}. "
+                                + "Le classpath est probablement incomplet ou obsolète (build partiel).",
+                        ex.getMessage(), ex);
+                return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur de déploiement",
+                        "Une classe requise n'est pas présente dans le classpath à l'exécution : "
+                                + ex.getMessage()
+                                + ". Reconstruisez et redéployez l'application (mvn clean package).",
+                        request);
+        }
+
+        /** Erreur statique dans un bloc {@code <clinit>} (initialisation de constante, Enum, etc.). */
+        @ExceptionHandler(ExceptionInInitializerError.class)
+        public ResponseEntity<ErrorResponse> handleExceptionInInitializerError(
+                ExceptionInInitializerError ex, HttpServletRequest request) {
+                Throwable cause = ex.getException();
+                log.error("❌ Échec d'initialisation statique d'une classe : {}",
+                        cause != null ? cause.getMessage() : ex.getMessage(), ex);
+                return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur d'initialisation",
+                        "L'initialisation d'un composant a échoué. Détail : "
+                                + (cause != null ? cause.getMessage() : ex.getMessage()),
+                        request);
+        }
+
+        /** Parent de NoClassDefFoundError / NoSuchMethodError / NoSuchFieldError. */
+        @ExceptionHandler(LinkageError.class)
+        public ResponseEntity<ErrorResponse> handleLinkageError(
+                LinkageError ex, HttpServletRequest request) {
+                log.error("❌ Erreur de linkage JVM ({}): {}",
+                        ex.getClass().getSimpleName(), ex.getMessage(), ex);
+                return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur de déploiement",
+                        "Erreur de liaison entre classes (déploiement incohérent) : " + ex.getMessage(),
+                        request);
+        }
+
+        /** Le serveur peut être déjà condamné ; on tente tout de même une réponse propre. */
+        @ExceptionHandler(OutOfMemoryError.class)
+        public ResponseEntity<ErrorResponse> handleOutOfMemoryError(
+                OutOfMemoryError ex, HttpServletRequest request) {
+                log.error("💥 OutOfMemoryError — le serveur manque de mémoire : {}", ex.getMessage(), ex);
+                return buildError(HttpStatus.SERVICE_UNAVAILABLE, "Ressources insuffisantes",
+                        "Le serveur manque de mémoire. Veuillez réessayer ultérieurement "
+                                + "ou contacter l'administrateur.", request);
+        }
+
+        @ExceptionHandler(StackOverflowError.class)
+        public ResponseEntity<ErrorResponse> handleStackOverflowError(
+                StackOverflowError ex, HttpServletRequest request) {
+                log.error("💥 StackOverflowError : {}", ex.getMessage(), ex);
+                return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur de récursion",
+                        "Une récursion infinie ou trop profonde a été détectée.", request);
+        }
+
+        /**
+         * Filet de sécurité pour toute autre Error non listée.
+         * Spring choisit le handler le plus spécifique, donc cet handler
+         * n'est appelé que pour les Error non couvertes ci-dessus.
+         */
+        @ExceptionHandler(Error.class)
+        public ResponseEntity<ErrorResponse> handleError(Error ex, HttpServletRequest request) {
+                log.error("💥 Erreur JVM non gérée : {} - {}",
+                        ex.getClass().getName(), ex.getMessage(), ex);
+                return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur système",
+                        "Une erreur système critique est survenue : "
+                                + ex.getClass().getSimpleName(), request);
+        }
+
+        // =====================================================================================
+        // 14. FALLBACK ULTIME — Exception générique
+        // ⚠️ CORRECTIF C — log enrichi (méthode + URI)
+        // Doit être déclaré EN DERNIER pour ne pas capturer les Error (les handlers Error
+        // sont plus spécifiques et Spring les résout avant celui-ci).
+        // =====================================================================================
+
+        @ExceptionHandler(Exception.class)
+        public ResponseEntity<ErrorResponse> handleGenericException(Exception ex, HttpServletRequest request) {
+                log.error("Exception non gérée [{} {}] : {}",
+                        request.getMethod(), request.getRequestURI(), ex.getMessage(), ex);
+                return buildError(HttpStatus.INTERNAL_SERVER_ERROR, "Erreur interne du serveur",
+                        "Une erreur inattendue s'est produite", request);
         }
 }

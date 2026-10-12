@@ -107,15 +107,16 @@ Si vous activez la licence privée, `license.load-private-key` et les chemins de
 
 #### 2.2.2. macOS (DMG/PKG)
 
-- **Fichier `.env`** : le placer dans le dossier `Contents/MacOS/` du bundle `.app` ou dans le répertoire utilisateur.
+- **Fichier `.env`** : placer le fichier dans le répertoire de travail depuis lequel le binaire est lancé. Le lancement depuis Terminal est détaillé plus bas.
 - **Variables d'environnement globales** : utiliser `launchctl setenv` ou un fichier `~/.zshrc`.
 - **Modification du `Info.plist`** : ajouter la clé `LSEnvironment` (méthode avancée, nécessite de resigner l'application).
+- Les DMG/PKG produits par le pipeline ne sont pas signés ni notariés. Pour éviter les blocages Gatekeeper lors d'une distribution publique, signer avec un certificat Apple Developer ID, faire notariser les paquets par Apple et agrafer le résultat.
+- Le runtime Java inclus cible l'architecture du runner de compilation. Un paquet arm64 ne s'exécute pas nativement sur un Mac Intel.
 
 #### 2.2.3. Linux (DEB/RPM)
 
-- **Fichier de configuration** : créer un fichier `/etc/sfe-backend/sfe-backend.conf` contenant les variables.
-- **Service systemd** : configurer un service avec `EnvironmentFile=` pour charger ce fichier.
-- **Fichier `.env`** : placer dans le répertoire d'installation (ex. `/opt/sfe-backend/`).
+- **Paquets générés actuellement** : créer un fichier `.env` dans le répertoire de travail depuis lequel le binaire est lancé. Les paquets DEB/RPM `jpackage` ne créent pas le fichier de configuration ni le service systemd.
+- **Déploiement systemd personnalisé** : si vous créez vous-même un service, configurez explicitement `WorkingDirectory=` vers le dossier du `.env` ou fournissez les variables avec `EnvironmentFile=`.
 
 ---
 
@@ -154,11 +155,8 @@ Les installateurs ne les incluent pas et ne les installent pas automatiquement.
 
 ### 4.3. Linux (DEB/RPM)
 
-- Créez un fichier de configuration dans `/etc/sfe-backend/` et un service systemd (comme montré plus haut).  
-- Utilisez les scripts `postinst` du paquet pour :
-  - Créer l'utilisateur système (`sfe`).
-  - Créer le fichier de configuration avec des valeurs vides.
-  - Installer le service et l'activer.
+- Les paquets actuels n'incluent pas de scripts `postinst`/RPM spécifiques et ne créent pas d'utilisateur système ni de service systemd.
+- Pour une installation comme service, créez et configurez séparément un utilisateur, un fichier `.env` protégé et une unité systemd avec un `WorkingDirectory` correspondant au dossier du `.env`.
 
 ---
 
@@ -167,6 +165,14 @@ Les installateurs ne les incluent pas et ne les installent pas automatiquement.
 Cette section fournit des instructions détaillées et des scripts pour chaque système d'exploitation.
 
 ### 5.1. Windows (MSI)
+
+#### Signature de l'installateur
+Un MSI généré sans certificat de signature de code est non signé. Windows peut donc afficher un avertissement indiquant qu'il ne peut pas authentifier l'éditeur, et une stratégie de sécurité peut empêcher son exécution. Le registre GitLab et le téléchargement HTTPS ne signent pas le MSI.
+
+Pour produire un MSI dont l'éditeur est authentifié, configurez les secrets GitHub Actions `WINDOWS_SIGNING_CERTIFICATE_BASE64` (fichier PFX encodé en Base64) et `WINDOWS_SIGNING_CERTIFICATE_PASSWORD` (mot de passe du PFX). Le certificat doit être valide, contenir sa clé privée et être approuvé par les ordinateurs cibles. Sans ces secrets, le pipeline publie un MSI non signé et émet un avertissement dans ses logs. Un certificat auto-signé n'est pas approuvé par défaut par les autres ordinateurs.
+
+#### Démarrage de l'application
+Le MSI installe un backend Spring Boot, il ne s'agit pas d'une application graphique. Le raccourci démarre le serveur et une fenêtre console reste visible pour afficher les logs et les erreurs. Configurez d'abord le fichier `.env` et assurez-vous que PostgreSQL et Redis sont accessibles ; sans cette configuration, l'application peut s'arrêter au démarrage. Consultez les logs de la console pour identifier l'erreur.
 
 #### Prérequis
 - Windows 10 ou 11 (64 bits).
@@ -239,10 +245,8 @@ Puis créez un raccourci vers ce script et utilisez-le pour lancer l'application
 
 #### Configuration
 
-##### Option A : Fichier `.env` dans le bundle
-- Ouvrez le Finder et naviguez vers `Applications/sfe-backend-macos.app`.
-- Cliquez droit sur l'application et choisissez "Afficher le contenu du paquet".
-- Allez dans `Contents/MacOS/` et placez-y un fichier `.env` avec le contenu :
+##### Option A : Fichier `.env` dans le dossier de configuration
+Créez un dossier de configuration, puis un fichier `.env` dans ce dossier. Lancez ensuite le binaire depuis ce dossier dans Terminal afin que l'application trouve le fichier :
 
 ```ini
 SERVER_PORT=8099
@@ -279,7 +283,14 @@ launchctl setenv DB_URL "jdbc:postgresql://localhost:5432/afriklonnya_sfe_db"
 ```
 
 #### Lancement
-Double-cliquez sur l'application dans le Finder.
+Le DMG/PKG contient un backend sans interface graphique. Pour voir les logs, placez-vous dans le dossier contenant le `.env` et lancez le binaire depuis Terminal :
+
+```bash
+cd /chemin/vers/le/dossier-de-configuration
+"/Applications/sfe-backend-macos.app/Contents/MacOS/sfe-backend-macos"
+```
+
+Les installations actuelles ne créent pas de service `launchd`; un lancement depuis le Finder ne fournit pas de fenêtre de logs.
 
 #### Vérification
 Ouvrez un navigateur et accédez à `http://localhost:8099/actuator/health`.
@@ -306,12 +317,10 @@ sudo rpm -ivh sfe-backend.rpm
 ```
 
 #### Configuration
-L'installation crée un utilisateur `sfe`, un dossier `/opt/sfe-backend`, et un fichier de configuration vide `/etc/sfe-backend/sfe-backend.conf`.
-
-Éditez ce fichier avec les valeurs appropriées :
+`jpackage` installe l'application et son runtime Java (généralement sous `/opt/sfe-backend`), mais les paquets actuels ne créent pas d'utilisateur système, de fichier `/etc/sfe-backend/sfe-backend.conf` ni de service systemd. Créez le fichier `.env` dans un dossier de configuration :
 
 ```bash
-sudo nano /etc/sfe-backend/sfe-backend.conf
+nano .env
 ```
 
 Ajoutez :
@@ -327,24 +336,21 @@ REDIS_PASSWORD=
 REDIS_TIMEOUT=2000ms
 ```
 
-#### Service systemd
-Un service `sfe-backend.service` est installé et activé. Démarrez-le :
+#### Lancement et vérification
+Depuis le dossier contenant le `.env`, lancez l'application installée :
 
 ```bash
-sudo systemctl start sfe-backend
-sudo systemctl status sfe-backend   # pour vérifier
+cd /chemin/vers/le/dossier-de-configuration
+/opt/sfe-backend/bin/sfe-backend
 ```
 
-Activez au démarrage :
+La console affiche les erreurs de démarrage. Lorsque le serveur démarre correctement, vérifiez :
 
-```bash
-sudo systemctl enable sfe-backend
-```
-
-#### Vérification
 ```bash
 curl http://localhost:8099/actuator/health
 ```
+
+Les paquets DEB/RPM ne sont pas signés cryptographiquement par ce pipeline. Le SHA-256 publié avec chaque fichier détecte une altération accidentelle, mais ne remplace pas une signature d'éditeur.
 
 ---
 

@@ -1,8 +1,16 @@
-// Payment.java
+/*
+ * @Author: NIADA Adama
+ * @Email: adama.niada.devops@gmail.com
+ * @Date: 2026-08-31 12:23:33
+ * @LastEditTime: 2026-10-11 14:17:44
+ * @LastEditors: NIADA Adama
+ * @Description: 
+ */
 package com.afriklonnya.sfe.dev.backend.entities;
 
 import com.afriklonnya.sfe.dev.backend.entities.commons.IdentifiableEntity;
 import com.afriklonnya.sfe.dev.backend.enums.PaymentMode;
+import com.fasterxml.jackson.annotation.JsonBackReference;   // ⭐ AJOUT
 import jakarta.persistence.*;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
@@ -33,6 +41,9 @@ public class Payment extends IdentifiableEntity {
     @Column(length = 100)
     private String bank;       // Organisme émetteur (banque, opérateur mobile)
 
+    // ⭐ AJOUT : @JsonBackReference("invoice-payments")
+    //    — apparié avec @JsonManagedReference("invoice-payments") sur Invoice.payments
+    @JsonBackReference("invoice-payments")
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "invoice_id", nullable = false)
     private Invoice invoice;

@@ -7,7 +7,6 @@ import com.afriklonnya.sfe.dev.backend.entities.Taxpayer;
 import com.afriklonnya.sfe.dev.backend.entities.User;
 import com.afriklonnya.sfe.dev.backend.repositories.ProfileRepository;
 import com.afriklonnya.sfe.dev.backend.repositories.UserRepository;
-import com.afriklonnya.sfe.dev.backend.repositories.LicenseRepository;
 import com.afriklonnya.sfe.dev.backend.configs.securities.CustomUserDetailsService.UserPrincipal;
 import com.afriklonnya.sfe.dev.backend.configs.securities.JwtUtil;
 import jakarta.persistence.EntityNotFoundException;
@@ -15,9 +14,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
-import org.springframework.security.authentication.CredentialsExpiredException;
 import org.springframework.security.authentication.DisabledException;
-import org.springframework.security.authentication.LockedException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -25,7 +22,6 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.LocalDate;
 import java.util.Collections;
 import java.util.Date;
 import java.util.Set;
@@ -42,7 +38,7 @@ public class AuthV1Service {
         private final PasswordEncoder passwordEncoder;
         private final AuthenticationManager authenticationManager;
         private final JwtUtil jwtUtil;
-        private final LicenseRepository licenseRepository;
+        private final LicenseAccessService licenseAccessService;
 
         // =====================================================================
         // LOGIN
@@ -60,7 +56,7 @@ public class AuthV1Service {
                         .orElseThrow(() -> new EntityNotFoundException(
                                 "Utilisateur introuvable avec l'id : " + principal.getId()));
 
-                ensureUserHasValidLicense(user);
+                licenseAccessService.ensureUserHasValidLicense(user);
 
                 String token = jwtUtil.generateToken(principal);
 
@@ -95,9 +91,12 @@ public class AuthV1Service {
                 throw new DisabledException("Compte désactivé");
                 }
 
-                ensureUserHasValidLicense(user);
+                licenseAccessService.ensureUserHasValidLicense(user);
 
                 UserPrincipal principal = buildUserPrincipal(user);
+                if (!jwtUtil.validateToken(oldToken, principal)) {
+                throw new BadCredentialsException("Token de rafraîchissement invalide ou révoqué");
+                }
                 String newToken = jwtUtil.generateToken(principal);
 
                 jwtUtil.revokeToken(oldToken);
@@ -217,6 +216,20 @@ public class AuthV1Service {
                         .build();
                 }
 
+                if (!licenseAccessService.hasValidLicense(user)) {
+                return AuthCheckResponse.builder()
+                        .authenticated(false)
+                        .reason("Aucune licence active pour votre organisation")
+                        .build();
+                }
+
+                if (!jwtUtil.validateToken(token, buildUserPrincipal(user))) {
+                return AuthCheckResponse.builder()
+                        .authenticated(false)
+                        .reason("Token invalide ou révoqué")
+                        .build();
+                }
+
                 long expiresIn = expiration != null
                         ? Math.max(0L, (expiration.getTime() - System.currentTimeMillis()) / 1000)
                         : 0L;
@@ -239,32 +252,6 @@ public class AuthV1Service {
         // =====================================================================
         // Helpers
         // =====================================================================
-
-        private void ensureUserHasValidLicense(User user) {
-                Profile profile = user.getProfile();
-                if (profile == null || profile.getTaxpayer() == null) {
-                return; // utilisateur global
-                }
-
-                Taxpayer taxpayer = profile.getTaxpayer();
-                String ifu = taxpayer.getIfu();
-                UUID taxpayerId = taxpayer.getId();
-                String taxpayerName = taxpayer.getTradeName();
-                LocalDate today = LocalDate.now();
-
-                boolean hasValidLicense = !licenseRepository
-                        .findValidLicensesByTaxpayerIfu(ifu, today)
-                        .isEmpty();
-
-                if (!hasValidLicense) {
-                throw new IllegalStateException(
-                        "Aucune licence active n'a été trouvée pour votre organisation "
-                                + taxpayerName + " (taxpayerName: " + taxpayerName + ")."
-                                + ifu + " (IFU: " + ifu + ")."
-                                + " (taxpayerId: " + taxpayerId + ")"
-                );
-                }
-        }
 
         private AuthResponse buildAuthResponse(User user, String token) {
                 Profile profile = user.getProfile();
@@ -308,7 +295,13 @@ public class AuthV1Service {
                         authorities,
                         user.getId(),
                         user.getEmail(),
-                        user.getPhone()
+                        user.getPhone(),
+                        profile != null && profile.getTaxpayer() != null
+                                ? profile.getTaxpayer().getId()
+                                : null,
+                        profile != null && profile.getTaxpayer() != null
+                                ? profile.getTaxpayer().getIfu()
+                                : null
                 );
         }
 }

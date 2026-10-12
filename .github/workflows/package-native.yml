@@ -8,6 +8,8 @@ on:
 # ─── Variable globale de version ───────────────────────────────────────────────
 env:
   APP_VERSION: "1.0.0"
+  APP_JAR: "afriklonnya-sfe-backend-1.0.0.jar"
+  APP_MAIN_CLASS: "org.springframework.boot.loader.JarLauncher"
 
 jobs:
   # ---------------- Windows MSI ----------------
@@ -29,10 +31,48 @@ jobs:
       - name: Generate MSI with jpackage
         shell: powershell
         run: |
-          $jar = Get-ChildItem target\*.jar | Select-Object -First 1
-          if (-not $jar) { throw "Aucun JAR trouvé dans target/" }
-          jpackage --type msi --name "sfe-backend-windows" --app-version "${{ env.APP_VERSION }}" --input target --main-jar $jar.Name --dest dist --win-menu --win-shortcut
+          $jarPath = "target\${{ env.APP_JAR }}"
+          if (-not (Test-Path $jarPath)) { throw "JAR exécutable introuvable : $jarPath" }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          jpackage --type msi --name "sfe-backend-windows" --app-version "${{ env.APP_VERSION }}" --input target --main-jar "${{ env.APP_JAR }}" --main-class "${{ env.APP_MAIN_CLASS }}" --dest dist --win-menu --win-shortcut --win-console
+          if ($LASTEXITCODE -ne 0) { throw "La génération du MSI a échoué (code $LASTEXITCODE)" }
           Get-ChildItem dist
+
+      - name: Sign MSI when a code-signing certificate is configured
+        shell: powershell
+        env:
+          WINDOWS_SIGNING_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_BASE64 }}
+          WINDOWS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_PASSWORD }}
+        run: |
+          $msi = Get-ChildItem dist\*.msi | Select-Object -First 1
+          if (-not $msi) { throw "Aucun MSI trouvé dans dist/" }
+
+          $hasCertificate = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_CERTIFICATE_BASE64)
+          $hasPassword = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_CERTIFICATE_PASSWORD)
+          if ($hasCertificate -ne $hasPassword) {
+            throw "Configurez les deux secrets de signature Windows ou aucun des deux."
+          }
+          if (-not $hasCertificate) {
+            Write-Warning "MSI non signé : configurez WINDOWS_SIGNING_CERTIFICATE_BASE64 et WINDOWS_SIGNING_CERTIFICATE_PASSWORD avec un certificat de signature de code approuvé pour authentifier l'éditeur."
+            exit 0
+          }
+
+          $signTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+            Sort-Object { [version]($_.Directory.Parent.Name) } |
+            Select-Object -Last 1
+          if (-not $signTool) { throw "signtool.exe introuvable dans le Windows SDK" }
+
+          $certificatePath = Join-Path $env:RUNNER_TEMP "windows-signing-certificate.pfx"
+          try {
+            [IO.File]::WriteAllBytes($certificatePath, [Convert]::FromBase64String($env:WINDOWS_SIGNING_CERTIFICATE_BASE64))
+            & $signTool.FullName sign /fd SHA256 /f $certificatePath /p $env:WINDOWS_SIGNING_CERTIFICATE_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $msi.FullName
+            if ($LASTEXITCODE -ne 0) { throw "La signature du MSI a échoué (code $LASTEXITCODE)" }
+            & $signTool.FullName verify /pa /v $msi.FullName
+            if ($LASTEXITCODE -ne 0) { throw "La vérification de la signature du MSI a échoué (code $LASTEXITCODE)" }
+          }
+          finally {
+            Remove-Item $certificatePath -Force -ErrorAction SilentlyContinue
+          }
 
       - name: Upload MSI to GitLab Package Registry
         shell: bash
@@ -41,14 +81,18 @@ jobs:
           GITLAB_PROJECT_ID: ${{ secrets.GITLAB_PROJECT_ID }}
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
         run: |
-          set -e
+          set -euo pipefail
           msi_file=$(ls dist/*.msi)
+          printf '%s  %s\n' "$(sha256sum "$msi_file" | cut -d ' ' -f 1)" "sfe-backend-windows.msi" > dist/sfe-backend-windows.msi.sha256
           package_name="sfe-afriklonnya-windows"
           echo "Upload de $msi_file"
           upload_url="${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/${package_name}/${{ env.APP_VERSION }}/sfe-backend-windows.msi"
           curl --fail --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
                --upload-file "$msi_file" \
                "$upload_url"
+          curl --fail --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+               --upload-file dist/sfe-backend-windows.msi.sha256 \
+               "${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/${package_name}/${{ env.APP_VERSION }}/sfe-backend-windows.msi.sha256"
 
   # ---------------- macOS DMG & PKG ----------------
   macos-packages:
@@ -68,17 +112,21 @@ jobs:
 
       - name: Generate DMG and PKG with jpackage
         run: |
-          set -e
-          jar_file=$(basename $(ls target/*.jar | head -1))
-          if [ -z "$jar_file" ]; then
-            echo "❌ Aucun JAR trouvé"
+          set -euo pipefail
+          jar_file="${{ env.APP_JAR }}"
+          if [ ! -s "target/$jar_file" ]; then
+            echo "❌ JAR exécutable introuvable : target/$jar_file" >&2
             exit 1
           fi
           mkdir -p dist
           echo "📦 Génération du DMG..."
-          jpackage --type dmg --name "sfe-backend-macos" --app-version "${{ env.APP_VERSION }}" --input target --main-jar "$jar_file" --dest dist
+          jpackage --type dmg --name "sfe-backend-macos" --app-version "${{ env.APP_VERSION }}" --input target --main-jar "$jar_file" --main-class "${{ env.APP_MAIN_CLASS }}" --dest dist
           echo "📦 Génération du PKG..."
-          jpackage --type pkg --name "sfe-backend-macos" --app-version "${{ env.APP_VERSION }}" --input target --main-jar "$jar_file" --dest dist
+          jpackage --type pkg --name "sfe-backend-macos" --app-version "${{ env.APP_VERSION }}" --input target --main-jar "$jar_file" --main-class "${{ env.APP_MAIN_CLASS }}" --dest dist
+          test -s dist/sfe-backend-macos-${{ env.APP_VERSION }}.dmg
+          test -s dist/sfe-backend-macos-${{ env.APP_VERSION }}.pkg
+          echo "::warning::Les paquets macOS ne sont pas signés ni notariés. Gatekeeper peut empêcher leur ouverture; une signature Developer ID et une notarisation Apple sont nécessaires pour une distribution grand public."
+          echo "Architecture du runner macOS : $(uname -m). Le runtime inclus dans les paquets cible cette architecture."
           ls -l dist
 
       - name: Upload macOS Packages to GitLab Package Registry
@@ -87,17 +135,25 @@ jobs:
           GITLAB_PROJECT_ID: ${{ secrets.GITLAB_PROJECT_ID }}
           GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
         run: |
-          set -e
-          dmg_file=$(ls dist/*.dmg)
+          set -euo pipefail
+          dmg_file="dist/sfe-backend-macos-${{ env.APP_VERSION }}.dmg"
+          pkg_file="dist/sfe-backend-macos-${{ env.APP_VERSION }}.pkg"
+          printf '%s  %s\n' "$(shasum -a 256 "$dmg_file" | cut -d ' ' -f 1)" "sfe-backend-macos.dmg" > dist/sfe-backend-macos.dmg.sha256
+          printf '%s  %s\n' "$(shasum -a 256 "$pkg_file" | cut -d ' ' -f 1)" "sfe-backend-macos.pkg" > dist/sfe-backend-macos.pkg.sha256
           echo "Upload de $dmg_file..."
           curl --fail --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
                --upload-file "$dmg_file" \
                "${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/sfe-afriklonnya-macos-dmg/${{ env.APP_VERSION }}/sfe-backend-macos.dmg"
-          pkg_file=$(ls dist/*.pkg)
+          curl --fail --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+               --upload-file dist/sfe-backend-macos.dmg.sha256 \
+               "${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/sfe-afriklonnya-macos-dmg/${{ env.APP_VERSION }}/sfe-backend-macos.dmg.sha256"
           echo "Upload de $pkg_file..."
           curl --fail --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
                --upload-file "$pkg_file" \
                "${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/sfe-afriklonnya-macos-pkg/${{ env.APP_VERSION }}/sfe-backend-macos.pkg"
+          curl --fail --header "PRIVATE-TOKEN: ${GITLAB_TOKEN}" \
+               --upload-file dist/sfe-backend-macos.pkg.sha256 \
+               "${GITLAB_URL}/api/v4/projects/${GITLAB_PROJECT_ID}/packages/generic/sfe-afriklonnya-macos-pkg/${{ env.APP_VERSION }}/sfe-backend-macos.pkg.sha256"
 
   # ---------------- Déclenchement du pipeline GitLab ----------------
   trigger-gitlab-pipeline:

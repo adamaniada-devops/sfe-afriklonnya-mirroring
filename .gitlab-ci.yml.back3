@@ -149,77 +149,70 @@ deploy:
     - chmod 600 ~/.ssh/id_rsa
     - ssh-keyscan -p ${SSH_PORT:-22} $SSH_HOST >> ~/.ssh/known_hosts 2>/dev/null
   script:
-    # 🔍 Diagnostic : identifie l'utilisateur, son dossier, et les droits
+    # ── 1. Transfert atomique du JAR (écrit en .new, renommé côté serveur) ──
     - |
-      echo "🔍 Diagnostic SSH :"
-      echo "   SSH_USER        = $SSH_USER"
-      echo "   SSH_HOST        = $SSH_HOST"
-      echo "   SSH_PORT        = ${SSH_PORT:-22}"
-      echo "   SERVER_JAR_PATH = $SERVER_JAR_PATH"
-      echo "   COMPOSE_FILE    = $COMPOSE_FILE"
-      ssh -p ${SSH_PORT:-22} ${SSH_USER}@${SSH_HOST} "whoami && id && pwd && ls -ld ${SERVER_JAR_PATH}" || true
-
-    # 🔧 FIX : afficher le md5 du JAR local avant transfert (traçabilité)
-    - echo "📦 md5 du JAR à déployer :"
-    - md5sum target/${JAR_NAME}
-
-    - echo "🚀 Transfert du JAR..."
-    - |
+      set -e
       DEST="${SERVER_JAR_PATH%/}"
-      echo "➡️  Destination : ${SSH_USER}@${SSH_HOST}:${DEST}/"
-      scp -P ${SSH_PORT:-22} target/${JAR_NAME} ${SSH_USER}@${SSH_HOST}:${DEST}/
+      scp -q -P ${SSH_PORT:-22} \
+        target/${JAR_NAME} \
+        ${SSH_USER}@${SSH_HOST}:${DEST}/${JAR_NAME}.new
+      echo "✅ JAR transféré"
 
-    # 🔧 FIX : build SANS cache + recreate du seul service app + vérif md5
-    - echo "🚀 Redémarrage du service applicatif (build no-cache + recreate)..."
+    # ── 2. Build no-cache + recreate du service app + vérif md5 ─────────────
     - |
+      set -e
       DEST="${SERVER_JAR_PATH%/}"
-      ssh -p ${SSH_PORT:-22} ${SSH_USER}@${SSH_HOST} "
-        set -e
-        cd ${DEST}
+      ssh -p ${SSH_PORT:-22} ${SSH_USER}@${SSH_HOST} bash -se <<EOF
+        set -euo pipefail
+        cd "${DEST}"
 
-        # Vérifie que le fichier compose existe bien
-        if [ ! -f '${COMPOSE_FILE}' ]; then
-          echo \"❌ Fichier compose introuvable : ${DEST}/${COMPOSE_FILE}\"
-          ls -la
-          exit 1
-        fi
+        # 2.1 Remplacement atomique : le .new devient le jar officiel
+        mv -f "${JAR_NAME}.new" "${JAR_NAME}"
 
-        # Détection du binaire : plugin V2 (docker compose) ou V1 (docker-compose)
-        if docker compose version &> /dev/null; then
-          COMPOSE='docker compose'
-        elif command -v docker-compose &> /dev/null; then
-          COMPOSE='docker-compose'
+        # 2.2 Sélection du binaire compose (V2 plugin prioritaire)
+        if docker compose version >/dev/null 2>&1; then
+          COMPOSE="docker compose"
+        elif command -v docker-compose >/dev/null 2>&1; then
+          COMPOSE="docker-compose"
         else
-          echo \"❌ Ni 'docker compose' ni 'docker-compose' disponibles sur le serveur\"
+          echo "❌ 'docker compose' introuvable" >&2
           exit 1
         fi
 
-        echo \"Utilisation de : \$COMPOSE -f ${COMPOSE_FILE}\"
+        # 2.3 Build SANS cache : indispensable car le JAR est EMBARQUÉ dans l'image
+        \$COMPOSE -f "${COMPOSE_FILE}" build --no-cache "${APP_SERVICE}"
 
-        # 🔧 FIX 1 : build SANS cache pour garantir la prise en compte du nouveau JAR
-        \$COMPOSE -f ${COMPOSE_FILE} build --no-cache ${APP_SERVICE}
+        # 2.4 Recréation du seul service applicatif (postgres/redis intacts)
+        \$COMPOSE -f "${COMPOSE_FILE}" up -d --force-recreate "${APP_SERVICE}"
 
-        # 🔧 FIX 2 : on ne recrée QUE le service applicatif
-        #           (postgres/redis restent intacts, pas de coupure inutile)
-        \$COMPOSE -f ${COMPOSE_FILE} up -d --force-recreate ${APP_SERVICE}
+        # 2.5 Laisse le conteneur démarrer
+        sleep 5
 
-        # 🔧 FIX 3 : vérification que le JAR effectivement dans le conteneur
-        #           correspond bien à celui qui vient d'être uploadé
-        HOST_MD5=\$(md5sum ${JAR_NAME} | awk '{print \$1}')
-        CTR_MD5=\$(docker exec ${APP_SERVICE} md5sum ${APP_JAR_IN_CONTAINER} | awk '{print \$1}')
-        echo \"📦 JAR md5 — host=\$HOST_MD5  container=\$CTR_MD5\"
-        if [ \"\$HOST_MD5\" != \"\$CTR_MD5\" ]; then
-          echo \"❌ ERREUR : le conteneur ne tourne PAS le bon JAR (cache Docker ?)\"
+        # 2.6 Vérification md5 : le JAR de l'image doit être celui qu'on vient d'envoyer
+        HOST_MD5=\$(md5sum "${JAR_NAME}" | awk '{print \$1}')
+        CTR_MD5=\$(docker exec "${APP_SERVICE}" md5sum "${APP_JAR_IN_CONTAINER}" 2>/dev/null | awk '{print \$1}' || true)
+
+        if [ -z "\$CTR_MD5" ]; then
+          echo "❌ Lecture du JAR impossible dans le conteneur (démarrage échoué ?)" >&2
+          docker logs --tail 80 "${APP_SERVICE}" >&2 || true
           exit 1
         fi
-        echo \"✅ Hash du JAR conforme entre l'hôte et le conteneur\"
 
-        # Nettoyage des images orphelines (ancienne version du tag latest)
-        docker image prune -f
-      "
+        if [ "\$HOST_MD5" != "\$CTR_MD5" ]; then
+          echo "❌ Le conteneur ne tourne pas le bon JAR (cache Docker ou build échoué)" >&2
+          docker logs --tail 80 "${APP_SERVICE}" >&2 || true
+          exit 1
+        fi
+
+        echo "✅ JAR conforme dans le conteneur"
+
+        # 2.7 Nettoyage des images orphelines (silencieux)
+        docker image prune -f >/dev/null 2>&1 || true
+      EOF
   environment:
     name: production
     url: $APP_URL
+
 
 # ============ Étape 5 : Healthcheck ============
 health:

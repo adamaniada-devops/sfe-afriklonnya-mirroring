@@ -11,6 +11,7 @@ import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.afriklonnya.sfe.dev.backend.entities.Taxpayer;
 import com.afriklonnya.sfe.dev.backend.entities.User;
 import com.afriklonnya.sfe.dev.backend.repositories.UserRepository;
 
@@ -81,8 +82,25 @@ public class CustomUserDetailsService implements UserDetailsService {
                 authorities,
                 user.getId(),
                 user.getEmail(),
-                user.getPhone()
+                user.getPhone(),
+                getTaxpayerId(user),
+                getTaxpayerIfu(user)
         );
+    }
+
+    private UUID getTaxpayerId(User user) {
+        if (user.getProfile() == null) {
+            return null;
+        }
+        Taxpayer taxpayer = user.getProfile().getTaxpayer();
+        return taxpayer == null ? null : taxpayer.getId();
+    }
+
+    private String getTaxpayerIfu(User user) {
+        if (user.getProfile() == null || user.getProfile().getTaxpayer() == null) {
+            return null;
+        }
+        return user.getProfile().getTaxpayer().getIfu();
     }
 
     /**
@@ -94,6 +112,8 @@ public class CustomUserDetailsService implements UserDetailsService {
         private final UUID id;
         private final String email;
         private final String accountNumber;
+        private final UUID taxpayerId;
+        private final String taxpayerIfu;
 
         public UserPrincipal(
                 String username,
@@ -105,12 +125,16 @@ public class CustomUserDetailsService implements UserDetailsService {
                 Collection<? extends GrantedAuthority> authorities,
                 UUID id,
                 String email,
-                String accountNumber) {
+                String accountNumber,
+                UUID taxpayerId,
+                String taxpayerIfu) {
 
             super(username, password, enabled, accountNonExpired, credentialsNonExpired, accountNonLocked, authorities);
             this.id = id;
             this.email = email;
             this.accountNumber = accountNumber;
+            this.taxpayerId = taxpayerId;
+            this.taxpayerIfu = taxpayerIfu;
         }
     }
 }

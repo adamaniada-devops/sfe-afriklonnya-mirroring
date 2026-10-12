@@ -1,5 +1,7 @@
 package com.afriklonnya.sfe.dev.backend.entities;
 
+import com.afriklonnya.sfe.dev.backend.entities.commons.IdentifiableEntity;
+import com.fasterxml.jackson.annotation.JsonManagedReference;   // ⭐ AJOUT
 import jakarta.persistence.*;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
@@ -7,7 +9,7 @@ import org.hibernate.annotations.SQLDelete;
 import org.hibernate.annotations.Where;
 import org.jsoup.Jsoup;
 import org.jsoup.safety.Safelist;
-import com.afriklonnya.sfe.dev.backend.entities.commons.IdentifiableEntity;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -50,10 +52,12 @@ public class Taxpayer extends IdentifiableEntity {
     @Column(name = "tax_regime", length = 100)
     private String taxRegime;
 
-    // NEW: URL du logo
     @Column(name = "logo_url", length = 500)
     private String logoUrl;
 
+    // ⭐ CORRECTIF : @JsonManagedReference("taxpayer-bank-accounts")
+    //    — apparié avec @JsonBackReference("taxpayer-bank-accounts") sur BankAccount.taxpayer
+    @JsonManagedReference("taxpayer-bank-accounts")
     @Builder.Default
     @OneToMany(mappedBy = "taxpayer", cascade = CascadeType.ALL, orphanRemoval = true, fetch = FetchType.LAZY)
     private List<BankAccount> bankAccounts = new ArrayList<>();

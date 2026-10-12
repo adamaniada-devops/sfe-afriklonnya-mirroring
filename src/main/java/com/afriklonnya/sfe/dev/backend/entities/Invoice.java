@@ -7,6 +7,7 @@ import com.afriklonnya.sfe.dev.backend.enums.AvoirNature;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceStatus;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceType;
 import com.afriklonnya.sfe.dev.backend.enums.PriceMode;
+import com.fasterxml.jackson.annotation.JsonManagedReference;   // ⭐ AJOUT
 
 import jakarta.persistence.*;
 import lombok.*;
@@ -28,25 +29,24 @@ import java.util.List;
 })
 @SQLDelete(sql = "UPDATE sfe_invoices SET is_deleted = true WHERE id = ?")
 @Where(clause = "is_deleted = false")
-@Getter 
+@Getter
 @Setter
-@NoArgsConstructor 
+@NoArgsConstructor
 @AllArgsConstructor
 @SuperBuilder
 public class Invoice extends IdentifiableEntity {
 
     // --- IDENTIFICATION DE LA FACTURE ---
-    
     @Column(name = "invoice_number", length = 50, nullable = false)
     private String invoiceNumber;
-    
+
     @Column(nullable = false)
     private Integer year;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "invoice_type", nullable = false, length = 2)
     private InvoiceType invoiceType;
-    
+
     @Column(name = "is_duplicate", nullable = false)
     private boolean duplicate;
 
@@ -57,7 +57,6 @@ public class Invoice extends IdentifiableEntity {
     private String operatorName;
 
     // --- LIENS ORGANISATIONNELS ---
-    
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "taxpayer_id", nullable = false)
     private Taxpayer taxpayer;
@@ -77,11 +76,15 @@ public class Invoice extends IdentifiableEntity {
     private PriceMode priceMode;
 
     // --- LIGNES DE FACTURE (relation OneToMany) ---
+    // ⭐ AJOUT : @JsonManagedReference("invoice-lines")
+    @JsonManagedReference("invoice-lines")
     @OneToMany(mappedBy = "invoice", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default
     private List<InvoiceLine> lines = new ArrayList<>();
 
     // --- COMMENTAIRES (relation OneToMany) ---
+    // ⭐ AJOUT : @JsonManagedReference("invoice-comments")
+    @JsonManagedReference("invoice-comments")
     @OneToMany(mappedBy = "invoice", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default
     private List<CommentLine> comments = new ArrayList<>();
@@ -104,10 +107,10 @@ public class Invoice extends IdentifiableEntity {
 
     // RÉSUMÉ TAXES (TVA) - devient nullable
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "tax_group_id")  // plus de nullable = false
+    @JoinColumn(name = "tax_group_id")
     private TaxGroup taxGroup;
 
-    // RÉSUMÉ PSVB (obligatoire selon votre métier, on garde nullable = false si nécessaire)
+    // RÉSUMÉ PSVB
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "psvb_group_id", nullable = false)
     private WithholdingTaxGroup psvbGroup;
@@ -135,6 +138,8 @@ public class Invoice extends IdentifiableEntity {
     private InvoiceStatus status = InvoiceStatus.PENDING_SIGNATURE;
 
     // --- PAIEMENTS (relation OneToMany) ---
+    // ⭐ AJOUT : @JsonManagedReference("invoice-payments")
+    @JsonManagedReference("invoice-payments")
     @OneToMany(mappedBy = "invoice", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default
     private List<Payment> payments = new ArrayList<>();

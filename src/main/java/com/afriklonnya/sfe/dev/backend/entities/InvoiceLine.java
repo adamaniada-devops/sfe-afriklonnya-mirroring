@@ -2,7 +2,7 @@ package com.afriklonnya.sfe.dev.backend.entities;
 
 import com.afriklonnya.sfe.dev.backend.entities.commons.IdentifiableEntity;
 import com.afriklonnya.sfe.dev.backend.enums.ItemType;
-import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonBackReference;   // ⭐ AJOUT (remplace JsonIgnore)
 import jakarta.persistence.*;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
@@ -63,9 +63,11 @@ public class InvoiceLine extends IdentifiableEntity {
     @JoinColumn(name = "item_id")
     private Item item;
 
+    // ⭐ CORRECTIF : @JsonIgnore remplacé par @JsonBackReference("invoice-lines")
+    //    — apparié avec @JsonManagedReference("invoice-lines") sur Invoice.lines
+    @JsonBackReference("invoice-lines")
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "invoice_id", nullable = false)
-    @JsonIgnore
     private Invoice invoice;
 
     @PrePersist

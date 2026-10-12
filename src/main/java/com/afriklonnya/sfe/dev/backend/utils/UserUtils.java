@@ -9,6 +9,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -18,6 +19,11 @@ import java.util.UUID;
  * renvoie plus {@code "unknown"} ni {@code null}. Il délègue à
  * {@link IpUtils#getClientIp()} lorsque le {@link ThreadLocal} n'a pas été
  * alimenté (ou l'a été avec une valeur inexploitable).</p>
+ *
+ * <p><b>Diagnostic</b> : tous les logs de diagnostic sont en {@code INFO}
+ * pour garantir leur affichage dans la console, quel que soit le niveau de
+ * log configuré. Une fois le problème identifié, repassez-les en
+ * {@code DEBUG} ou {@code TRACE} pour éviter de polluer les logs.</p>
  */
 @Slf4j
 @Component
@@ -37,12 +43,37 @@ public class UserUtils {
 
     /**
      * Récupère l'ID de l'utilisateur courant.
+     *
+     * <p><b>Logging de diagnostic</b> : si le principal n'est pas un
+     * {@link UserPrincipal} (ex: un simple {@code String} ou {@code null}),
+     * on loggue un INFO pour identifier un problème d'authentification.</p>
      */
     public static UUID getCurrentUserId() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        if (auth != null && auth.getPrincipal() instanceof UserPrincipal) {
-            return ((UserPrincipal) auth.getPrincipal()).getId();
+
+        if (auth == null) {
+            log.info("[UserUtils] getCurrentUserId : aucun contexte d'authentification " +
+                    "(SecurityContextHolder.getContext().getAuthentication() == null). " +
+                    "Thread courant : {} — cas normal pour @Scheduled/@Async.",
+                    Thread.currentThread().getName());
+            return null;
         }
+
+        Object principal = auth.getPrincipal();
+
+        if (principal instanceof UserPrincipal userPrincipal) {
+            UUID userId = userPrincipal.getId();
+            log.info("[UserUtils] getCurrentUserId : userId='{}' extrait du UserPrincipal " +
+                            "(username='{}')",
+                    userId, auth.getName());
+            return userId;
+        }
+
+        log.info("[UserUtils] getCurrentUserId : le principal n'est PAS un UserPrincipal " +
+                        "(type réel : {}, name : {}). " +
+                        "Vérifiez le filtre JWT qui doit fournir un UserPrincipal.",
+                principal != null ? principal.getClass().getName() : "null",
+                auth.getName());
         return null;
     }
 
@@ -54,7 +85,14 @@ public class UserUtils {
         if (userId == null) {
             return null;
         }
-        return userRepository.findById(userId).orElse(null);
+
+        return userRepository.findById(userId)
+                .orElseGet(() -> {
+                    log.info("[UserUtils] getCurrentUser : aucun utilisateur trouvé en base " +
+                            "pour l'ID '{}' issu du token JWT. " +
+                            "L'utilisateur a peut-être été supprimé ou la base a été réinitialisée.", userId);
+                    return null;
+                });
     }
 
     /**
@@ -92,7 +130,11 @@ public class UserUtils {
                     }
                     return firstName + " " + lastName.toUpperCase();
                 })
-                .orElse(null);
+                .orElseGet(() -> {
+                    log.info("[UserUtils] getCurrentUserFullName : utilisateur introuvable en base " +
+                            "pour l'ID '{}'.", userId);
+                    return null;
+                });
     }
 
     /**
@@ -128,13 +170,55 @@ public class UserUtils {
      * Récupère l'ID du Taxpayer associé à l'utilisateur courant.
      *
      * <p>Requête scalaire (pas de proxy LAZY) → pas de LazyInitializationException.</p>
+     *
+     * <p><b>Logging de diagnostic</b> : cette méthode loggue explicitement chaque
+     * cas d'échec pour identifier en production :</p>
+     * <ul>
+     *   <li>Un utilisateur non authentifié (userId == null).</li>
+     *   <li>Un utilisateur authentifié mais dont le champ {@code users.taxpayer_id} est NULL en base.</li>
+     * </ul>
+     *
+     * <p>Cause la plus fréquente : la colonne {@code users.taxpayer_id} est NULL
+     * pour l'utilisateur connecté. Utilisez la requête SQL suivante pour vérifier :</p>
+     * <pre>{@code
+     * SELECT id, username, taxpayer_id, active, deleted
+     * FROM users
+     * WHERE username = '<votre_username>';
+     * }</pre>
      */
     public UUID getCurrentUserTaxpayerId() {
         UUID userId = getCurrentUserId();
+
+        // ─────────────────────────────────────────────────────────────────────────────
+        // Cas 1 : utilisateur non authentifié
+        // ─────────────────────────────────────────────────────────────────────────────
         if (userId == null) {
+            log.info("[UserUtils] getCurrentUserTaxpayerId : userId est NULL — " +
+                    "aucun utilisateur authentifié dans le SecurityContext. " +
+                    "Vérifiez le filtre JWT et que le principal est bien un UserPrincipal. " +
+                    "Thread courant : {}",
+                    Thread.currentThread().getName());
             return null;
         }
-        return userRepository.findTaxpayerIdByUserId(userId).orElse(null);
+
+        // ─────────────────────────────────────────────────────────────────────────────
+        // Cas 2 : interrogation de la base
+        // ─────────────────────────────────────────────────────────────────────────────
+        Optional<UUID> taxpayerIdOpt = userRepository.findTaxpayerIdByUserId(userId);
+
+        if (taxpayerIdOpt.isEmpty()) {
+            String username = getCurrentUserUsername();
+            log.info("[UserUtils] Aucun taxpayer associé à l'utilisateur '{}' (id={}). " +
+                            "Veuillez lier cet utilisateur à un contribuable en base " +
+                            "(table users, colonne taxpayer_id).",
+                    username != null ? username : "?",
+                    userId);
+            return null;
+        }
+
+        UUID taxpayerId = taxpayerIdOpt.get();
+        log.info("[UserUtils] Taxpayer '{}' associé à l'utilisateur '{}'", taxpayerId, userId);
+        return taxpayerId;
     }
 
     /**

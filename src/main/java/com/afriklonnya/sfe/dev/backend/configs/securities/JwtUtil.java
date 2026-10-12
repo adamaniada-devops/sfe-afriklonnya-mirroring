@@ -1,5 +1,6 @@
 package com.afriklonnya.sfe.dev.backend.configs.securities;
 
+import com.afriklonnya.sfe.dev.backend.configs.securities.CustomUserDetailsService.UserPrincipal;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import org.springframework.beans.factory.annotation.Value;
@@ -32,6 +33,7 @@ public class JwtUtil {
     private static final String BLACKLIST_KEY = "jwt:blacklist:";
     private static final String USER_TOKENS_KEY = "jwt:user:tokens:";
     private static final String TOKEN_VERSION_KEY = "jwt:version";
+    private static final String TAXPAYER_TOKEN_VERSION_KEY = "jwt:taxpayer:version:";
 
     public JwtUtil(
             @Value("${jwt.private-key}") Resource privateKeyResource,
@@ -118,6 +120,11 @@ public class JwtUtil {
     public String generateToken(UserDetails userDetails) {
         Map<String, Object> claims = new HashMap<>();
         claims.put("ver", tokenVersion);
+        if (userDetails instanceof UserPrincipal principal && principal.getTaxpayerId() != null) {
+            UUID taxpayerId = principal.getTaxpayerId();
+            claims.put("taxpayerId", taxpayerId.toString());
+            claims.put("taxpayerTokenVersion", getTaxpayerTokenVersion(taxpayerId));
+        }
         return createToken(claims, userDetails.getUsername());
     }
 
@@ -168,6 +175,22 @@ public class JwtUtil {
         if (tokenVer == null || tokenVer < tokenVersion) {
             return false;
         }
+        if (userDetails instanceof UserPrincipal principal) {
+            UUID taxpayerId = principal.getTaxpayerId();
+            String tokenTaxpayerId = claims.get("taxpayerId", String.class);
+            if (taxpayerId == null) {
+                if (tokenTaxpayerId != null) {
+                    return false;
+                }
+            } else {
+                Object tokenTaxpayerVersion = claims.get("taxpayerTokenVersion");
+                if (!taxpayerId.toString().equals(tokenTaxpayerId)
+                        || !(tokenTaxpayerVersion instanceof Number version)
+                        || version.longValue() != getTaxpayerTokenVersion(taxpayerId)) {
+                    return false;
+                }
+            }
+        }
         return !isTokenExpired(token);
     }
 
@@ -182,6 +205,25 @@ public class JwtUtil {
             tokens.forEach(token -> revokeToken((String) token));
         }
         redisTemplate.delete(userKey);
-        redisTemplate.opsForValue().increment(TOKEN_VERSION_KEY);
+    }
+
+    public void revokeAllTokensForTaxpayer(UUID taxpayerId) {
+        redisTemplate.opsForValue().increment(TAXPAYER_TOKEN_VERSION_KEY + taxpayerId);
+    }
+
+    private long getTaxpayerTokenVersion(UUID taxpayerId) {
+        String key = TAXPAYER_TOKEN_VERSION_KEY + taxpayerId;
+        Object version = redisTemplate.opsForValue().get(key);
+        if (version == null) {
+            redisTemplate.opsForValue().setIfAbsent(key, 0L);
+            version = redisTemplate.opsForValue().get(key);
+        }
+        if (version instanceof Number number) {
+            return number.longValue();
+        }
+        if (version instanceof String text) {
+            return Long.parseLong(text);
+        }
+        throw new IllegalStateException("Version de session du taxpayer indisponible : " + taxpayerId);
     }
 }
