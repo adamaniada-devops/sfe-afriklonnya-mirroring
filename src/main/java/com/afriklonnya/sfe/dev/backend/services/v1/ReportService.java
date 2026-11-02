@@ -6,6 +6,7 @@ import com.afriklonnya.sfe.dev.backend.entities.*;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceType;
 import com.afriklonnya.sfe.dev.backend.enums.ReportType;
 import com.afriklonnya.sfe.dev.backend.repositories.*;
+import com.afriklonnya.sfe.dev.backend.services.InvoiceCalculationService;
 import com.afriklonnya.sfe.dev.backend.utils.IpUtils;
 import com.afriklonnya.sfe.dev.backend.utils.UserUtils;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -46,6 +47,7 @@ public class ReportService {
     private final SystemParameterRepository systemParameterRepository;
     private final ElectronicJournalV1Service journalService;
     private final UserUtils userUtils;
+    private final com.afriklonnya.sfe.dev.backend.services.InvoiceCalculationService invoiceCalculationService;
 
     private final ObjectMapper jsonMapper = new ObjectMapper()
             .registerModule(new JavaTimeModule())
@@ -76,7 +78,8 @@ public class ReportService {
             reportType = ReportType.X_PERIODIC;
             label = "X-Report périodique";
         } else {
-            Optional<Report> lastZ = reportRepository.findLastZReport(taxpayerId);
+            // Spec §4.2 : X quotidien = période écoulée depuis le dernier Z-rapport (antérieur à maintenant)
+            Optional<Report> lastZ = reportRepository.findLastZReportBefore(taxpayerId, nowUtc());
             start = lastZ
                     .map(Report::getPeriodEnd)
                     .orElseGet(() -> nowUtc()
@@ -104,14 +107,11 @@ public class ReportService {
     @Transactional
     public ReportResponse generateZReport(UUID taxpayerId) {
         Taxpayer taxpayer = getTaxpayer(taxpayerId);
-        LocalDateTime start = nowUtc()
-                .withHour(0).withMinute(0).withSecond(0).withNano(0);
         LocalDateTime end = nowUtc();
-
-        if (reportRepository.existsByTaxpayerIdAndReportTypeAndGeneratedAtBetween(
-                taxpayerId, ReportType.Z, start, end)) {
-            throw new IllegalStateException("Un Z-rapport a déjà été généré aujourd'hui.");
-        }
+        // Spec §4.1 : le Z couvre la période écoulée depuis le dernier Z-rapport
+        LocalDateTime start = reportRepository.findLastZReportBefore(taxpayerId, end)
+                .map(Report::getPeriodEnd)
+                .orElseGet(() -> end.withHour(0).withMinute(0).withSecond(0).withNano(0));
 
         List<Invoice> invoices = invoiceRepository
                 .findByTaxpayerIdAndIssueDateTimeBetweenAndDeletedFalse(taxpayerId, start, end);
@@ -131,14 +131,11 @@ public class ReportService {
     @Transactional
     public ReportResponse generateAReport(UUID taxpayerId) {
         Taxpayer taxpayer = getTaxpayer(taxpayerId);
-        LocalDateTime start = nowUtc()
-                .withHour(0).withMinute(0).withSecond(0).withNano(0);
         LocalDateTime end = nowUtc();
-
-        if (reportRepository.existsByTaxpayerIdAndReportTypeAndGeneratedAtBetween(
-                taxpayerId, ReportType.A, start, end)) {
-            throw new IllegalStateException("Un A-rapport a déjà été généré aujourd'hui.");
-        }
+        // Spec §5.1 : l'A-rapport couvre la période depuis le rapport A précédent
+        LocalDateTime start = reportRepository.findLastReportByType(taxpayerId, ReportType.A)
+                .map(Report::getPeriodEnd)
+                .orElseGet(() -> end.withHour(0).withMinute(0).withSecond(0).withNano(0));
 
         List<Invoice> invoices = invoiceRepository
                 .findByTaxpayerIdAndIssueDateTimeBetweenAndDeletedFalse(taxpayerId, start, end);
@@ -208,12 +205,15 @@ public class ReportService {
     private ReportXZContent buildXZContent(List<Invoice> invoices, Taxpayer taxpayer) {
         Map<String, ReportXZContent.InvoiceTypeSummary> byType = new HashMap<>();
         Map<String, ReportXZContent.TaxGroupSummary> byTaxGroup = new HashMap<>();
+        Map<String, Map<String, ReportXZContent.TaxGroupSummary>> byTypeAndGroup = new HashMap<>();
         Map<String, Long> countByType = new HashMap<>();
         Map<String, BigDecimal> byPayment = new HashMap<>();
         BigDecimal totalAmount = BigDecimal.ZERO;
         BigDecimal totalTaxable = BigDecimal.ZERO;
         BigDecimal totalTax = BigDecimal.ZERO;
-        AtomicReference<BigDecimal> discountsRef = new AtomicReference<>(BigDecimal.ZERO);
+        // Spec §4.3 k : montant des remises (et non le pourcentage stocké sur la ligne)
+        BigDecimal totalDiscounts = BigDecimal.ZERO;
+        // Spec §4.3 l : autres enregistrements réduisant les ventes (avoirs FA / EA)
         BigDecimal adjustments = BigDecimal.ZERO;
         long incomplete = 0;
 
@@ -225,6 +225,9 @@ public class ReportService {
             totalAmount = totalAmount.add(ttc);
             totalTaxable = totalTaxable.add(ht);
             totalTax = totalTax.add(vat);
+            if (inv.getInvoiceType() == InvoiceType.FA || inv.getInvoiceType() == InvoiceType.EA) {
+                adjustments = adjustments.add(ttc);
+            }
 
             String type = inv.getInvoiceType().getCode();
             ReportXZContent.InvoiceTypeSummary typeSum = byType.computeIfAbsent(type,
@@ -247,32 +250,17 @@ public class ReportService {
             }
 
             if (inv.getLines() != null) {
-                inv.getLines().forEach(line -> {
-                    if (line.getDiscountAmount() != null
-                            && line.getDiscountAmount().compareTo(BigDecimal.ZERO) > 0) {
-                        discountsRef.updateAndGet(current -> current.add(line.getDiscountAmount()));
-                    }
+                for (InvoiceLine line : inv.getLines()) {
+                    totalDiscounts = totalDiscounts.add(discountAmountOf(line));
+                }
+            }
 
-                    TaxGroup tg = (line.getItem() != null && line.getItem().getDefaultTaxGroup() != null)
-                            ? line.getItem().getDefaultTaxGroup()
-                            : inv.getTaxGroup();
-                    if (tg != null) {
-                        String label = tg.getLabel();
-                        ReportXZContent.TaxGroupSummary ts = byTaxGroup.computeIfAbsent(label,
-                                k -> ReportXZContent.TaxGroupSummary.builder()
-                                        .label(label)
-                                        .totalAmount(BigDecimal.ZERO)
-                                        .taxableAmount(BigDecimal.ZERO)
-                                        .taxAmount(BigDecimal.ZERO)
-                                        .build());
-                        ts.setTotalAmount(ts.getTotalAmount().add(
-                                Optional.ofNullable(line.getLineAmountTTC()).orElse(BigDecimal.ZERO)));
-                        ts.setTaxableAmount(ts.getTaxableAmount().add(
-                                Optional.ofNullable(line.getLineAmountHT()).orElse(BigDecimal.ZERO)));
-                        ts.setTaxAmount(ts.getTaxAmount().add(
-                                Optional.ofNullable(line.getVatAmount()).orElse(BigDecimal.ZERO)));
-                    }
-                });
+            // Spec §4.3 h et §6.6–6.7 : groupes calculés avec la règle officielle, ventilés par type de facture
+            for (InvoiceCalculationService.GroupSummary g : invoiceCalculationService.summarizeByGroup(inv)) {
+                BigDecimal taxable = g.taxableBase();
+                BigDecimal tax = g.taxAmount();
+                accumulateGroup(byTaxGroup, g.group(), taxable, tax);
+                accumulateGroup(byTypeAndGroup.computeIfAbsent(type, k -> new HashMap<>()), g.group(), taxable, tax);
             }
 
             if (inv.getStatus() != null
@@ -281,8 +269,6 @@ public class ReportService {
                 incomplete++;
             }
         }
-
-        BigDecimal totalDiscounts = discountsRef.get();
 
         return ReportXZContent.builder()
                 .taxpayerName(taxpayer.getTradeName())
@@ -293,12 +279,38 @@ public class ReportService {
                 .totalTax(totalTax)
                 .byInvoiceType(byType)
                 .byTaxGroup(byTaxGroup)
+                .byInvoiceTypeAndTaxGroup(byTypeAndGroup)
                 .countByInvoiceType(countByType)
                 .byPaymentMode(byPayment)
                 .totalDiscounts(totalDiscounts)
                 .otherAdjustments(adjustments)
                 .incompleteSalesCount(incomplete)
                 .build();
+    }
+
+    /** Montant de la remise d'une ligne : base (quantité × prix unitaire) × pourcentage / 100. */
+    private static BigDecimal discountAmountOf(InvoiceLine line) {
+        if (line.getDiscountAmount() == null || line.getDiscountAmount().signum() <= 0
+                || line.getQuantity() == null || line.getUnitPriceHT() == null) {
+            return BigDecimal.ZERO;
+        }
+        BigDecimal base = line.getQuantity().multiply(line.getUnitPriceHT());
+        return base.multiply(line.getDiscountAmount())
+                .divide(new BigDecimal("100"), 2, java.math.RoundingMode.HALF_UP);
+    }
+
+    private static void accumulateGroup(Map<String, ReportXZContent.TaxGroupSummary> target,
+                                        String label, BigDecimal taxable, BigDecimal tax) {
+        ReportXZContent.TaxGroupSummary ts = target.computeIfAbsent(label,
+                k -> ReportXZContent.TaxGroupSummary.builder()
+                        .label(label)
+                        .totalAmount(BigDecimal.ZERO)
+                        .taxableAmount(BigDecimal.ZERO)
+                        .taxAmount(BigDecimal.ZERO)
+                        .build());
+        ts.setTaxableAmount(ts.getTaxableAmount().add(taxable));
+        ts.setTaxAmount(ts.getTaxAmount().add(tax));
+        ts.setTotalAmount(ts.getTaxableAmount().add(ts.getTaxAmount()));
     }
 
     private ReportAContent buildAContent(List<Invoice> invoices, Taxpayer taxpayer) {
@@ -327,10 +339,19 @@ public class ReportService {
                                         : BigDecimal.ZERO)
                                 .build());
 
+                // Spec §5.1 : catégorie (type d'article) et montant collecté par article
+                if (aLine.getItemType() == null && item.getItemType() != null) {
+                    aLine.setItemType(item.getItemType().name());
+                }
+                if (aLine.getCollectedAmountTTC() == null) {
+                    aLine.setCollectedAmountTTC(BigDecimal.ZERO);
+                }
                 if (isAvoir) {
                     aLine.setQuantityReturned(aLine.getQuantityReturned().add(line.getQuantity()));
                 } else {
                     aLine.setQuantitySold(aLine.getQuantitySold().add(line.getQuantity()));
+                    aLine.setCollectedAmountTTC(aLine.getCollectedAmountTTC().add(
+                            Optional.ofNullable(line.getLineAmountTTC()).orElse(BigDecimal.ZERO)));
                 }
                 aLine.setStockQuantity(item.getStockQuantity() != null
                         ? item.getStockQuantity()

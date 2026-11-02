@@ -84,6 +84,8 @@ public class ReportDTO {
         private BigDecimal totalTax;
         private Map<String, InvoiceTypeSummary> byInvoiceType;
         private Map<String, TaxGroupSummary> byTaxGroup;
+        // Spec §4.3 h : ventilation des groupes de taxation par type de facture (type → groupe → synthèse)
+        private Map<String, Map<String, TaxGroupSummary>> byInvoiceTypeAndTaxGroup;
         private Map<String, Long> countByInvoiceType;
         private Map<String, BigDecimal> byPaymentMode;
         private BigDecimal totalDiscounts;
@@ -140,6 +142,9 @@ public class ReportDTO {
             private BigDecimal quantitySold;
             private BigDecimal quantityReturned;
             private BigDecimal stockQuantity;
+            // Spec §5.1 : catégorie (type d'article) et montant collecté par article
+            private String itemType;
+            private BigDecimal collectedAmountTTC;
         }
     }
 }

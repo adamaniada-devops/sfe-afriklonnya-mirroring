@@ -535,6 +535,19 @@ public class InvoiceV1Service {
             Invoice recalculated = calculationService.calculateInvoice(existing);
             validateInvoiceAmounts(recalculated);
             invoiceToReturn = invoiceRepository.save(recalculated);
+
+            // Spec §2.23 : toute modification de facture est journalisée
+            String userId = userUtils.getCurrentUserUsername();
+            journalService.logEvent(ElectronicJournalDTO.EventContext.builder()
+                    .userId(userId != null ? userId : "system")
+                    .eventType("UPDATE_INVOICE")
+                    .entityType("INVOICE")
+                    .entityId(invoiceToReturn.getId())
+                    .snapshot(invoiceToReturn)
+                    .invoiceNumber(invoiceToReturn.getInvoiceNumber())
+                    .sourceIp(IpUtils.getClientIp())
+                    .additionalInfo("Facture modifiée (statut " + invoiceToReturn.getStatus() + ")")
+                    .build());
         }
 
         return mapToResponseDTO(invoiceToReturn);
