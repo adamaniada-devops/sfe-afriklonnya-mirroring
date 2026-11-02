@@ -12,7 +12,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.text.NumberFormat;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -39,6 +41,8 @@ public class InvoicePdfMapperService {
                         .ifu(taxpayer.getIfu())
                         .adresse(taxpayer.getAddress() != null ? taxpayer.getAddress() : "")
                         .operateur(invoice.getOperatorName() != null ? invoice.getOperatorName() : "")
+                        .cadastre(pos != null ? pos.getFormattedCadastralAddress() : "")
+                        .contact(joinNonBlank(" / ", taxpayer.getPhone(), taxpayer.getEmail()))
                         .build();
 
                 // --- 2. Client ---
@@ -66,6 +70,7 @@ public class InvoicePdfMapperService {
                                 .designation(line.getItemDesignation() + itemTypeCode)
                                 .prixUnitaire(formatAmount(line.getUnitPriceHT()) + " FCFA")
                                 .quantite(line.getQuantity().intValue())
+                                .quantiteLabel(formatQuantity(line.getQuantity()))
                                 .montant(formatAmount(line.getLineAmountTTC()) + " FCFA")
                                 .itemTypeCode(line.getItemType() != null ? line.getItemType().name() : "")
                                 .build();
@@ -114,8 +119,35 @@ public class InvoicePdfMapperService {
                                 invoice.getInvoiceType() == InvoiceType.ET;
                 BigDecimal timbreQuittance = invoice.getTimbreQuittance();
 
+                // --- PSVB (spec §6.10) : précompte calculé sur le total TTC, affiché si taux > 0 ---
+                String psvbLabel = null;
+                if (invoice.getPsvbGroup() != null
+                        && invoice.getPsvbGroup().getTaxRate() != null
+                        && invoice.getPsvbGroup().getTaxRate().signum() > 0) {
+                        BigDecimal rate = invoice.getPsvbGroup().getTaxRate();
+                        BigDecimal psvbAmount = invoice.getTotalTTC()
+                                .multiply(rate)
+                                .divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
+                        psvbLabel = "PRECOMPTE PSVB (" + rate.stripTrailingZeros().toPlainString()
+                                + " %) : " + formatAmount(psvbAmount) + " FCFA";
+                }
+
+                // --- Modes de paiement (spec §3.u) ---
+                List<String> paymentLines = invoice.getPayments() == null ? List.of() :
+                        invoice.getPayments().stream()
+                                .map(p -> p.getPaymentMode() + " : " + formatAmount(p.getAmount()) + " FCFA"
+                                        + (p.getReference() != null && !p.getReference().isBlank()
+                                        ? " (réf. " + p.getReference() + ")" : ""))
+                                .toList();
+
                 // --- Construction du DTO complet ---
                 return InvoiceDataDTO.builder()
+                        .totalAmountInWords(invoice.getTotalAmountInWords())
+                        .issueDateTime(invoice.getIssueDateTime() != null
+                                ? invoice.getIssueDateTime().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))
+                                : "")
+                        .psvbLabel(psvbLabel)
+                        .paymentLines(paymentLines)
                         .company(company)
                         .client(client)
                         .items(items)
@@ -132,6 +164,21 @@ public class InvoicePdfMapperService {
                         .isAcompte(isAcompte)
                         .timbreQuittance(timbreQuittance)
                         .build();
+        }
+
+        /** Quantité avec jusqu'à 3 décimales, sans zéros inutiles (spec §6.1). */
+        private String formatQuantity(BigDecimal quantity) {
+                if (quantity == null) return "0";
+                NumberFormat nf = NumberFormat.getNumberInstance(Locale.FRENCH);
+                nf.setMinimumFractionDigits(0);
+                nf.setMaximumFractionDigits(3);
+                return nf.format(quantity);
+        }
+
+        private String joinNonBlank(String separator, String... values) {
+                return java.util.Arrays.stream(values)
+                        .filter(v -> v != null && !v.isBlank())
+                        .collect(Collectors.joining(separator));
         }
 
         private String formatAmount(BigDecimal amount) {

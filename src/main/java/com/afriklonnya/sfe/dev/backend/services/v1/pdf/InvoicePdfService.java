@@ -51,7 +51,7 @@ public class InvoicePdfService {
                     .append("<td style=\"text-align: center;\">").append(item.getNumero()).append("</td>")
                     .append("<td>").append(item.getDesignation()).append("</td>")
                     .append("<td style=\"text-align: right;\">").append(item.getPrixUnitaire()).append("</td>")
-                    .append("<td style=\"text-align: center;\">").append(item.getQuantite()).append("</td>")
+                    .append("<td style=\"text-align: center;\">").append(item.getQuantiteLabel() != null ? item.getQuantiteLabel() : String.valueOf(item.getQuantite())).append("</td>")
                     .append("<td style=\"text-align: right;\">").append(item.getMontant()).append("</td>")
                     .append("</tr>");
         }
@@ -130,6 +130,8 @@ public class InvoicePdfService {
                 "                    Point de vente : " + company.getPointVente() + "<br/>\n" +
                 "                    IFU : " + company.getIfu() + "<br/>\n" +
                 "                    " + company.getAdresse() + "<br/>\n" +
+                "                    " + (company.getCadastre() != null && !company.getCadastre().isBlank() ? "Adresse cadastrale : " + company.getCadastre() + "<br/>\n                    " : "") +
+                (company.getContact() != null && !company.getContact().isBlank() ? "Contact : " + company.getContact() + "<br/>\n                    " : "") +
                 "                    Opérateur : " + company.getOperateur() + "\n" +
                 "                </td>\n" +
                 "                <td class=\"client-section\">\n" +
@@ -171,6 +173,14 @@ public class InvoicePdfService {
                 "            </tbody>\n" +
                 "        </table>\n" +
                 "        <div class=\"total-section\">Total TTC : " + data.getTotalTTC() + "</div>\n" +
+                (data.getTotalAmountInWords() != null && !data.getTotalAmountInWords().isBlank()
+                        ? "        <div style=\"font-size: 10px; margin-top: 4px;\">Arrêté à : " + data.getTotalAmountInWords() + "</div>\n" : "") +
+                (data.getPsvbLabel() != null
+                        ? "        <div style=\"font-size: 10px; margin-top: 4px;\">" + data.getPsvbLabel() + "</div>\n" : "") +
+                (data.getPaymentLines() != null && !data.getPaymentLines().isEmpty()
+                        ? "        <div style=\"font-size: 10px; margin-top: 4px;\">Mode(s) de paiement : " + String.join(" ; ", data.getPaymentLines()) + "</div>\n" : "") +
+                (data.getIssueDateTime() != null && !data.getIssueDateTime().isBlank()
+                        ? "        <div style=\"font-size: 10px; margin-top: 4px;\">Date et heure d'établissement : " + data.getIssueDateTime() + "</div>\n" : "") +
                 timbreHtml +
                 "    </div>\n" +
                 "    <div class=\"security-box\">\n" +

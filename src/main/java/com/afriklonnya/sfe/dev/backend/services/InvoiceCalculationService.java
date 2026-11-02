@@ -61,7 +61,12 @@ public class InvoiceCalculationService {
      */
     private void calculateLine(PriceMode priceMode, InvoiceLine line) {
         // Préparation des données avec les bonnes échelles (exigence 6.1)
-        BigDecimal qty = line.getQuantity().setScale(4, RoundingMode.HALF_UP);
+        // Exigence 6.1 : quantités limitées à 3 décimales, décimales excédentaires refusées
+        if (line.getQuantity().stripTrailingZeros().scale() > 3) {
+            throw new IllegalStateException("Exigence 6.1 : la quantité de l'article '"
+                    + line.getItemDesignation() + "' ne peut pas dépasser 3 décimales.");
+        }
+        BigDecimal qty = line.getQuantity().setScale(3, RoundingMode.HALF_UP);
         BigDecimal unitPrice = line.getUnitPriceHT().setScale(2, RoundingMode.HALF_UP);
         BigDecimal vatRate = line.getVatRate() != null
                 ? line.getVatRate().setScale(2, RoundingMode.HALF_UP)

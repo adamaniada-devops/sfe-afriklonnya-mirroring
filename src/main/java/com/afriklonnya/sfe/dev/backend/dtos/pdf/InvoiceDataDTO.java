@@ -31,6 +31,10 @@ public class InvoiceDataDTO {
     private boolean isExportation;                    // true si EV, ET, EA
     private boolean isAcompte;                        // true si FT, ET
     private BigDecimal timbreQuittance;               // Montant du timbre (si paiement en espèces)
+    private String totalAmountInWords;                // Total TTC en lettres (spec §3.t)
+    private String issueDateTime;                     // Date/heure d'établissement dd/MM/yyyy HH:mm (spec §3.w)
+    private String psvbLabel;                         // "PRECOMPTE PSVB (x %) : montant" si applicable (spec §6.10)
+    private List<String> paymentLines;                // Modes de paiement (spec §3.u)
 
     // ===================== SOUS-DTO EXISTANTS =====================
 
@@ -44,6 +48,8 @@ public class InvoiceDataDTO {
         private String ifu;
         private String adresse;
         private String operateur;
+        private String cadastre;   // Adresse cadastrale du PDV « SSSS LLL PPPP » (spec §3.c)
+        private String contact;    // Téléphone / email de l'entreprise (spec §3.d)
     }
 
     @Data
@@ -69,6 +75,7 @@ public class InvoiceDataDTO {
         private String designation;
         private String prixUnitaire;
         private int quantite;
+        private String quantiteLabel; // Quantité formatée, jusqu'à 3 décimales (spec §6.1)
         private String montant;
         private String itemTypeCode; // [LOCBIE], [LOCSER], [IMPBIE], [IMPSER] pour affichage
     }
