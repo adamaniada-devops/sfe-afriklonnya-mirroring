@@ -78,6 +78,13 @@ public class PermissionInitializer {
             createPermission("SFE_COMMENT_LINE_DELETE", "Supprimer une ligne de commentaire"),
             createPermission("SFE_COMMENT_LINE_BULK_DELETE", "Supprimer des lignes de commentaire en masse"),
 
+            // --- NUMÉRAIRE (spec §2.13) ---
+            createPermission("SFE_CASH_MOVEMENT_VIEW", "Voir les dépôts et retraits de numéraire"),
+            createPermission("SFE_CASH_MOVEMENT_CREATE", "Enregistrer un dépôt ou un retrait de numéraire"),
+
+            // --- RAPPORT D'INVENTAIRE (spec §2.20) ---
+            createPermission("SFE_INVENTORY_REPORT_VIEW", "Générer le rapport d'inventaire indépendant"),
+
             // --- TABLEAUX DE PARAMÉTRAGE (spec §2.35) ---
             createPermission("SFE_PARAMETER_TABLE_VIEW", "Voir les tableaux de paramétrage"),
             createPermission("SFE_PARAMETER_TABLE_UPDATE", "Mettre à jour les libellés et états des tableaux de paramétrage"),

@@ -18,6 +18,9 @@ public interface StockMovementRepository extends JpaRepository<StockMovement, UU
     // Ajout pour récupérer le dernier mouvement d'un article
     Optional<StockMovement> findFirstByItemIdOrderByCreatedAtDesc(UUID itemId);
 
+    // Mouvements d'un contribuable, pour le rapport d'inventaire (spec §2.20)
+    List<StockMovement> findByItemTaxpayerIdOrderByCreatedAtAsc(UUID taxpayerId);
+
     @Modifying
     @Transactional
     @Query("UPDATE StockMovement p SET p.deleted = true WHERE p.id IN :ids")
