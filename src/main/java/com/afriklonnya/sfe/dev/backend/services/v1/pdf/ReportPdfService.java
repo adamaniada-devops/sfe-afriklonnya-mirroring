@@ -142,12 +142,13 @@ public class ReportPdfService {
 
         sb.append("<div class='section-title'>Synthèse générale</div>");
         sb.append("<table class='totals'><tr>");
-        sb.append("<th>Total TTC</th><th>Total HT</th><th>Total TVA</th><th>Remises</th>");
+        sb.append("<th>Total TTC</th><th>Total HT</th><th>Total TVA</th><th>Remises</th><th>Autres enregistrements (avoirs)</th>");
         sb.append("</tr><tr>");
         sb.append("<td>").append(esc(safe(xz.getTotalAmount()))).append("</td>");
         sb.append("<td>").append(esc(safe(xz.getTotalTaxable()))).append("</td>");
         sb.append("<td>").append(esc(safe(xz.getTotalTax()))).append("</td>");
         sb.append("<td>").append(esc(safe(xz.getTotalDiscounts()))).append("</td>");
+        sb.append("<td>").append(esc(safe(xz.getOtherAdjustments()))).append("</td>");
         sb.append("</tr></table>");
 
         if (isNotEmpty(xz.getByInvoiceType())) {
@@ -183,6 +184,23 @@ public class ReportPdfService {
             sb.append("</table>");
         }
 
+        if (isNotEmpty(xz.getByTypeAndTaxGroup())) {
+            sb.append("<div class='section-title'>Groupes de taxe par type de facture</div>");
+            sb.append("<table class='data'><tr>");
+            sb.append("<th>Type</th><th>Groupe</th><th>Total TTC</th><th>HT</th><th>TVA</th>");
+            sb.append("</tr>");
+            for (TypeGroupRow r : xz.getByTypeAndTaxGroup()) {
+                sb.append("<tr>");
+                sb.append("<td>").append(esc(safe(r.getType()))).append("</td>");
+                sb.append("<td>").append(esc(safe(r.getGroup()))).append("</td>");
+                sb.append("<td>").append(esc(safe(r.getTotalAmount()))).append("</td>");
+                sb.append("<td>").append(esc(safe(r.getTaxableAmount()))).append("</td>");
+                sb.append("<td>").append(esc(safe(r.getTaxAmount()))).append("</td>");
+                sb.append("</tr>");
+            }
+            sb.append("</table>");
+        }
+
         if (isNotEmpty(xz.getByPaymentMode())) {
             sb.append("<div class='section-title'>Détail par mode de paiement</div>");
             sb.append("<table class='data'><tr>");
@@ -210,8 +228,8 @@ public class ReportPdfService {
         StringBuilder sb = new StringBuilder();
         sb.append("<div class='section-title'>Détail des articles</div>");
         sb.append("<table class='data'><tr>");
-        sb.append("<th>Code</th><th>Désignation</th><th>PU HT</th><th>TVA</th>")
-          .append("<th>Qté vendue</th><th>Qté retour</th><th>Stock</th>");
+        sb.append("<th>Code</th><th>Désignation</th><th>Catégorie</th><th>PU HT</th><th>TVA</th>")
+          .append("<th>Qté vendue</th><th>Qté retour</th><th>Stock</th><th>Montant collecté</th>");
         sb.append("</tr>");
 
         if (a.getLines() != null) {
@@ -219,11 +237,13 @@ public class ReportPdfService {
                 sb.append("<tr>");
                 sb.append("<td>").append(esc(safe(l.getItemCode()))).append("</td>");
                 sb.append("<td>").append(esc(safe(l.getItemDesignation()))).append("</td>");
+                sb.append("<td>").append(esc(safe(l.getItemType()))).append("</td>");
                 sb.append("<td>").append(esc(safe(l.getUnitPriceHT()))).append("</td>");
                 sb.append("<td>").append(esc(safe(l.getTaxRate()))).append("</td>");
                 sb.append("<td>").append(esc(safe(l.getQuantitySold()))).append("</td>");
                 sb.append("<td>").append(esc(safe(l.getQuantityReturned()))).append("</td>");
                 sb.append("<td>").append(esc(safe(l.getStockQuantity()))).append("</td>");
+                sb.append("<td>").append(esc(safe(l.getCollectedAmount()))).append("</td>");
                 sb.append("</tr>");
             }
         }

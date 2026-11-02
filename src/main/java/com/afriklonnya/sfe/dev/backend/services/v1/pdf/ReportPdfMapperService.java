@@ -112,7 +112,21 @@ public class ReportPdfMapperService {
                                 .build())
                         .collect(Collectors.toList());
 
+        List<TypeGroupRow> typeGroupRows = new ArrayList<>();
+        if (src.getByInvoiceTypeAndTaxGroup() != null) {
+            src.getByInvoiceTypeAndTaxGroup().forEach((type, groups) ->
+                    groups.values().forEach(g -> typeGroupRows.add(TypeGroupRow.builder()
+                            .type(type)
+                            .group(g.getLabel())
+                            .totalAmount(formatAmount(g.getTotalAmount()))
+                            .taxableAmount(formatAmount(g.getTaxableAmount()))
+                            .taxAmount(formatAmount(g.getTaxAmount()))
+                            .build())));
+        }
+
         return XZContent.builder()
+                .otherAdjustments(formatAmount(src.getOtherAdjustments()))
+                .byTypeAndTaxGroup(typeGroupRows)
                 .totalAmount(formatAmount(src.getTotalAmount()))
                 .totalTaxable(formatAmount(src.getTotalTaxable()))
                 .totalTax(formatAmount(src.getTotalTax()))
@@ -137,6 +151,8 @@ public class ReportPdfMapperService {
                         .quantitySold(formatQty(l.getQuantitySold()))
                         .quantityReturned(formatQty(l.getQuantityReturned()))
                         .stockQuantity(formatQty(l.getStockQuantity()))
+                        .itemType(l.getItemType())
+                        .collectedAmount(formatAmount(l.getCollectedAmountTTC()) + " FCFA")
                         .build());
             }
         }

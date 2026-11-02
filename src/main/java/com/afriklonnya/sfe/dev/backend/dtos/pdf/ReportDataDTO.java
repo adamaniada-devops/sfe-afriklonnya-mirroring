@@ -87,6 +87,7 @@ public class ReportDataDTO {
         private List<InvoiceTypeRow> byInvoiceType;
         private List<TaxGroupRow> byTaxGroup;
         private List<PaymentModeRow> byPaymentMode;
+        private List<TypeGroupRow> byTypeAndTaxGroup;   // §4.3 h : type × groupe
     }
 
     @Data
@@ -126,6 +127,18 @@ public class ReportDataDTO {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
+    public static class TypeGroupRow {
+        private String type;
+        private String group;
+        private String totalAmount;
+        private String taxableAmount;
+        private String taxAmount;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
     public static class AContent {
         private List<ALine> lines;
     }
@@ -142,5 +155,7 @@ public class ReportDataDTO {
         private String quantitySold;
         private String quantityReturned;
         private String stockQuantity;
+        private String itemType;          // §5.1 catégorie
+        private String collectedAmount;   // §5.1 montant collecté TTC
     }
 }
