@@ -48,6 +48,7 @@ public class InvoiceV1Service {
     private final ItemRepository itemRepository;
     private final InvoiceRepository invoiceRepository;
     private final TaxpayerRepository taxpayerRepository;
+    private final ParameterTableService parameterTableService;
     private final PointOfSaleRepository pointOfSaleRepository;
     private final CustomerRepository customerRepository;
     private final TaxGroupRepository taxGroupRepository;
@@ -691,9 +692,27 @@ public class InvoiceV1Service {
                     throw new IllegalStateException("Exigence 2.27 : code de commentaire invalide '"
                             + code + "' (codes admis : A à H).");
                 }
+                // Exigence 2.35 : le code doit être actif dans le tableau de paramétrage
+                parameterTableService.assertActive(ParameterTableService.COMMENT_LINE, code, "ligne de commentaire");
                 if (!seenCodes.add(code)) {
                     throw new IllegalStateException("Exigence 2.27 : code de commentaire en double '" + code + "'.");
                 }
+            }
+        }
+
+        // Exigence 2.35 : types de client, types d'article et nature d'avoir doivent être actifs
+        if (invoice.getCustomer() != null && invoice.getCustomer().getCustomerType() != null) {
+            parameterTableService.assertActive(ParameterTableService.CUSTOMER_TYPE,
+                    invoice.getCustomer().getCustomerType().name(), "type de client");
+        }
+        if (invoice.getAvoirNature() != null) {
+            parameterTableService.assertActive(ParameterTableService.AVOIR_NATURE,
+                    invoice.getAvoirNature().name(), "nature de facture d'avoir");
+        }
+        for (InvoiceLine line : invoice.getLines()) {
+            if (line.getItemType() != null) {
+                parameterTableService.assertActive(ParameterTableService.ITEM_TYPE,
+                        line.getItemType().name(), "type d'article");
             }
         }
 

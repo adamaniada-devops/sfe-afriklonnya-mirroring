@@ -66,6 +66,30 @@ class InvoiceCalculationServiceTest {
     }
 
     @Test
+    void modeTtc_taxeSpecifiqueAjouteeAuTtc() {
+        // §6.9 : TTC saisi 1180 hors taxe spécifique ; taxe spécifique 100 ajoutée → total 1280
+        // TVA = 1280 × 18 / 118 = 195,2542 → 195,26 (arrondi supérieur) ; HT = 1180 − 195,26 = 984,74
+        InvoiceLine line = line("B", "18", "1", "1180");
+        line.setSpecificTax(new BigDecimal("100"));
+        Invoice invoice = invoice(PriceMode.TTC, line);
+
+        service.calculateInvoice(invoice);
+
+        assertEquals(new BigDecimal("1280.00"), invoice.getTotalTTC());
+        assertEquals(new BigDecimal("195.26"), invoice.getTotalVAT());
+        assertEquals(new BigDecimal("984.74"), invoice.getTotalHT());
+    }
+
+    @Test
+    void prixUnitaireAPlusDeDeuxDecimales_estRefuse() {
+        Invoice invoice = invoice(PriceMode.HT, line("B", "18", "1", "100.125"));
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> service.calculateInvoice(invoice));
+        assertEquals(true, ex.getMessage().contains("2 décimales"));
+    }
+
+    @Test
     void psvb_calculeSurTtcEtPersiste() {
         // PSVB groupe A (2 %) sur TTC 1180 → 23,60 (spec §6.10)
         Invoice invoice = invoice(PriceMode.TTC, line("B", "18", "1", "1180"));

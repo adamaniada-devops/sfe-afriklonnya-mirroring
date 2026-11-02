@@ -78,6 +78,10 @@ public class PermissionInitializer {
             createPermission("SFE_COMMENT_LINE_DELETE", "Supprimer une ligne de commentaire"),
             createPermission("SFE_COMMENT_LINE_BULK_DELETE", "Supprimer des lignes de commentaire en masse"),
 
+            // --- TABLEAUX DE PARAMÉTRAGE (spec §2.35) ---
+            createPermission("SFE_PARAMETER_TABLE_VIEW", "Voir les tableaux de paramétrage"),
+            createPermission("SFE_PARAMETER_TABLE_UPDATE", "Mettre à jour les libellés et états des tableaux de paramétrage"),
+
             // --- GESTION DES GROUPES DE TVA ---
             createPermission("SFE_TAXGROUP_VIEW", "Voir les groupes de TVA"),
             createPermission("SFE_TAXGROUP_CREATE", "Créer un groupe de TVA"),

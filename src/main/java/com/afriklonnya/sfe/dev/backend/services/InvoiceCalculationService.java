@@ -75,6 +75,11 @@ public class InvoiceCalculationService {
                     + line.getItemDesignation() + "' ne peut pas dépasser 3 décimales.");
         }
         BigDecimal qty = line.getQuantity().setScale(3, RoundingMode.HALF_UP);
+        // Exigence 6.1 : prix unitaires limités à 2 décimales, décimales excédentaires refusées
+        if (line.getUnitPriceHT().stripTrailingZeros().scale() > 2) {
+            throw new IllegalStateException("Exigence 6.1 : le prix unitaire de l'article '"
+                    + line.getItemDesignation() + "' ne peut pas dépasser 2 décimales.");
+        }
         BigDecimal unitPrice = line.getUnitPriceHT().setScale(2, RoundingMode.HALF_UP);
         BigDecimal vatRate = line.getVatRate() != null
                 ? line.getVatRate().setScale(2, RoundingMode.HALF_UP)
@@ -191,10 +196,14 @@ public class InvoiceCalculationService {
                 vatAmount = tax;
                 ttcAmount = taxableBase.add(tax);
             } else {
-                BigDecimal tax = sumLineTTC.multiply(vatRate)
-                        .divide(BigDecimal.ONE.add(vatRate.divide(new BigDecimal("100"), 6, RoundingMode.HALF_UP)).multiply(new BigDecimal("100")), 6, RoundingMode.HALF_UP)
+                // §6.9 : le prix saisi est hors taxe spécifique ; la taxe spécifique s'ajoute au TTC du groupe,
+                // et la TVA porte sur (HT + taxe spécifique). Total TTC = TTC saisi + taxe spécifique.
+                BigDecimal ttcWithSpecific = sumLineTTC.add(sumSpecificTax);
+                BigDecimal divisor = new BigDecimal("100").add(vatRate);
+                BigDecimal tax = ttcWithSpecific.multiply(vatRate)
+                        .divide(divisor, 6, RoundingMode.HALF_UP)
                         .setScale(2, RoundingMode.CEILING);
-                ttcAmount = sumLineTTC;
+                ttcAmount = ttcWithSpecific;
                 vatAmount = tax;
                 htAmount = sumLineTTC.subtract(tax);
             }
