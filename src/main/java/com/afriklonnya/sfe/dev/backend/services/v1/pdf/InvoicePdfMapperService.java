@@ -90,7 +90,7 @@ public class InvoicePdfMapperService {
                         .compteurs(sec.getCompteurs())
                         .heure(sec.getDateHeureMcf() != null ?
                                 sec.getDateHeureMcf().format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss")) : "")
-                        .isf(taxpayer.getIfu() != null ? taxpayer.getIfu() : "")
+                        .isf(isfOf(invoice))
                         .qrCodeUrl(sec.getQrCode())
                         .build();
                 }
@@ -143,6 +143,8 @@ public class InvoicePdfMapperService {
                 // --- Construction du DTO complet ---
                 return InvoiceDataDTO.builder()
                         .totalAmountInWords(invoice.getTotalAmountInWords())
+                        .serviceImpots(taxpayer.getTaxOffice() != null && !taxpayer.getTaxOffice().isBlank()
+                                ? taxpayer.getTaxOffice() : "non renseigné")
                         .issueDateTime(invoice.getIssueDateTime() != null
                                 ? invoice.getIssueDateTime().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))
                                 : "")
@@ -164,6 +166,17 @@ public class InvoicePdfMapperService {
                         .isAcompte(isAcompte)
                         .timbreQuittance(timbreQuittance)
                         .build();
+        }
+
+        /**
+         * ISF = identifiant du SFE attribué par l'Administration (spec §1.1, §2.3).
+         * Ne jamais imprimer l'IFU du contribuable à la place de l'ISF.
+         */
+        private String isfOf(Invoice invoice) {
+                if (invoice.getSystemInfo() != null && invoice.getSystemInfo().getIsf() != null) {
+                        return invoice.getSystemInfo().getIsf();
+                }
+                return "non attribué";
         }
 
         /** Quantité avec jusqu'à 3 décimales, sans zéros inutiles (spec §6.1). */

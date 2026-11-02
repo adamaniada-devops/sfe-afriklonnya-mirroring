@@ -32,6 +32,7 @@ public class InvoiceDataDTO {
     private boolean isAcompte;                        // true si FT, ET
     private BigDecimal timbreQuittance;               // Montant du timbre (si paiement en espèces)
     private String totalAmountInWords;                // Total TTC en lettres (spec §3.t)
+    private String serviceImpots;                     // Service des impôts de rattachement, configurable (spec §2.34, §3.l)
     private String issueDateTime;                     // Date/heure d'établissement dd/MM/yyyy HH:mm (spec §3.w)
     private String psvbLabel;                         // "PRECOMPTE PSVB (x %) : montant" si applicable (spec §6.10)
     private List<String> paymentLines;                // Modes de paiement (spec §3.u)

@@ -1,0 +1,99 @@
+package com.afriklonnya.sfe.dev.backend.services;
+
+import com.afriklonnya.sfe.dev.backend.entities.Invoice;
+import com.afriklonnya.sfe.dev.backend.entities.InvoiceLine;
+import com.afriklonnya.sfe.dev.backend.entities.Item;
+import com.afriklonnya.sfe.dev.backend.entities.TaxGroup;
+import com.afriklonnya.sfe.dev.backend.enums.PriceMode;
+import org.junit.jupiter.api.Test;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+/**
+ * Cas de référence des exigences SFE 6.1 à 6.7 (calcul par groupe de taxation).
+ */
+class InvoiceCalculationServiceTest {
+
+    private final InvoiceCalculationService service = new InvoiceCalculationService();
+
+    @Test
+    void modeHt_tvaParGroupe_arrondiSuperieur() {
+        // Groupe B (18 %) : base = 1000 + 100,01 = 1100,01 ; TVA = 198,0018 → 198,01 (arrondi supérieur, 6.7)
+        Invoice invoice = invoice(PriceMode.HT,
+                line("B", "18", "1", "1000"),
+                line("B", "18", "1", "100.01"));
+
+        service.calculateInvoice(invoice);
+
+        assertEquals(new BigDecimal("1100.01"), invoice.getTotalHT());
+        assertEquals(new BigDecimal("198.01"), invoice.getTotalVAT());
+        assertEquals(new BigDecimal("1298.02"), invoice.getTotalTTC());
+    }
+
+    @Test
+    void modeTtc_tvaExtraiteDuTtcDuGroupe() {
+        // Groupe B (18 %) : TTC = 1180 → TVA = 1180 × 18 / 118 = 180,00 ; HT = 1000
+        Invoice invoice = invoice(PriceMode.TTC, line("B", "18", "1", "1180"));
+
+        service.calculateInvoice(invoice);
+
+        assertEquals(new BigDecimal("1000.00"), invoice.getTotalHT());
+        assertEquals(new BigDecimal("180.00"), invoice.getTotalVAT());
+        assertEquals(new BigDecimal("1180.00"), invoice.getTotalTTC());
+    }
+
+    @Test
+    void quantiteAPlusDeTroisDecimales_estRefusee() {
+        Invoice invoice = invoice(PriceMode.HT, line("B", "18", "1.2345", "100"));
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> service.calculateInvoice(invoice));
+        assertEquals(true, ex.getMessage().contains("Exigence 6.1"));
+    }
+
+    @Test
+    void quantiteAvecTroisDecimales_estAcceptee() {
+        Invoice invoice = invoice(PriceMode.HT, line("B", "18", "1.125", "100"));
+
+        service.calculateInvoice(invoice);
+
+        assertEquals(new BigDecimal("112.50"), invoice.getTotalHT());
+    }
+
+    // ───────────── Fabriques de données de test ─────────────
+
+    private static Invoice invoice(PriceMode mode, InvoiceLine... lines) {
+        Invoice invoice = new Invoice();
+        invoice.setPriceMode(mode);
+        List<InvoiceLine> list = new ArrayList<>();
+        for (InvoiceLine line : lines) {
+            line.setInvoice(invoice);
+            list.add(line);
+        }
+        invoice.setLines(list);
+        return invoice;
+    }
+
+    private static InvoiceLine line(String groupLabel, String rate, String qty, String unitPrice) {
+        TaxGroup group = new TaxGroup();
+        group.setLabel(groupLabel);
+        group.setVatRate(new BigDecimal(rate));
+
+        Item item = new Item();
+        item.setDefaultTaxGroup(group);
+
+        InvoiceLine line = new InvoiceLine();
+        line.setItem(item);
+        line.setItemCode("ART");
+        line.setItemDesignation("Article test");
+        line.setQuantity(new BigDecimal(qty));
+        line.setUnitPriceHT(new BigDecimal(unitPrice));
+        line.setVatRate(new BigDecimal(rate));
+        return line;
+    }
+}

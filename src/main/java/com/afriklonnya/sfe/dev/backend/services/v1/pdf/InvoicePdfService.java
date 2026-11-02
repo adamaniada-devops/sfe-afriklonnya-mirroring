@@ -3,9 +3,11 @@ package com.afriklonnya.sfe.dev.backend.services.v1.pdf;
 import com.afriklonnya.sfe.dev.backend.dtos.pdf.InvoiceDataDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.pdf.InvoiceDataDTO.*;
 import com.google.zxing.BarcodeFormat;
+import com.google.zxing.EncodeHintType;
 import com.google.zxing.client.j2se.MatrixToImageWriter;
 import com.google.zxing.common.BitMatrix;
 import com.google.zxing.qrcode.QRCodeWriter;
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 import com.openhtmltopdf.pdfboxout.PdfRendererBuilder;
 import org.springframework.stereotype.Service;
 
@@ -14,6 +16,7 @@ import java.math.BigDecimal;
 import java.text.NumberFormat;
 import java.util.Base64;
 import java.util.Locale;
+import java.util.Map;
 
 @Service
 public class InvoicePdfService {
@@ -33,7 +36,9 @@ public class InvoicePdfService {
 
     private String generateQRCodeBase64(String data) throws Exception {
         QRCodeWriter qrCodeWriter = new QRCodeWriter();
-        BitMatrix bitMatrix = qrCodeWriter.encode(data, BarcodeFormat.QR_CODE, 200, 200);
+        // Spec SECeF annexe §5 : niveau de correction d'erreur M (15 %)
+        Map<EncodeHintType, Object> hints = Map.of(EncodeHintType.ERROR_CORRECTION, ErrorCorrectionLevel.M);
+        BitMatrix bitMatrix = qrCodeWriter.encode(data, BarcodeFormat.QR_CODE, 200, 200, hints);
         ByteArrayOutputStream qrOut = new ByteArrayOutputStream();
         MatrixToImageWriter.writeToStream(bitMatrix, "PNG", qrOut);
         return Base64.getEncoder().encodeToString(qrOut.toByteArray());
@@ -201,7 +206,7 @@ public class InvoicePdfService {
                 "        </table>\n" +
                 "    </div>\n" +
                 "    <div style=\"text-align: center; margin-top: 15px; font-size: 9px;\">\n" +
-                "        Service d'impôts : Central CDI - Régime d'imposition : " + data.getRegimeImposition() + "\n" +
+                "        Service d'impôts : " + data.getServiceImpots() + " - Régime d'imposition : " + data.getRegimeImposition() + "\n" +
                 "    </div>\n" +
                 "    <div style=\"text-align: center; margin-top: 5px; font-size: 9px;\">\n" +
                 "        Compte(s) Bancaire(s) : " + data.getComptesBancaires() + "\n" +

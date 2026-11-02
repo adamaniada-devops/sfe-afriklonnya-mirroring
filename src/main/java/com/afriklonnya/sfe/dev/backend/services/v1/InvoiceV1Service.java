@@ -33,6 +33,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -670,6 +671,21 @@ public class InvoiceV1Service {
                 throw new IllegalStateException(
                         "Exigence 2.25 : Le montant TTC de la ligne " + line.getLineNumber() +
                                 " ('" + line.getItemDesignation() + "') doit être strictement positif.");
+            }
+        }
+
+        // Exigence 2.22 : le total de la facture doit être égal à la somme des montants par mode de paiement.
+        // Contrôle appliqué dès qu'au moins un paiement est saisi.
+        if (invoice.getPayments() != null && !invoice.getPayments().isEmpty()) {
+            BigDecimal sumPayments = invoice.getPayments().stream()
+                    .map(Payment::getAmount)
+                    .filter(Objects::nonNull)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            if (sumPayments.setScale(2, RoundingMode.HALF_UP)
+                    .compareTo(invoice.getTotalTTC().setScale(2, RoundingMode.HALF_UP)) != 0) {
+                throw new IllegalStateException(
+                        "Exigence 2.22 : Le total de la facture (" + invoice.getTotalTTC()
+                                + ") doit être égal à la somme des paiements (" + sumPayments + ").");
             }
         }
     }

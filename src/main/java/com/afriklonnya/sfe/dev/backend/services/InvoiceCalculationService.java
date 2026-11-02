@@ -8,6 +8,8 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 @Service
 @Slf4j
@@ -30,15 +32,21 @@ public class InvoiceCalculationService {
             calculateLine(invoice.getPriceMode(), line);
         }
 
-        // 2. Somme des totaux
+        // 2. Totaux calculés par groupe de taxation (exigences 6.6 et 6.7)
+        Map<String, GroupTotals> groups = new LinkedHashMap<>();
+        for (InvoiceLine line : invoice.getLines()) {
+            groups.computeIfAbsent(groupKey(line), k -> new GroupTotals(line)).add(line);
+        }
+
         BigDecimal totalHT  = BigDecimal.ZERO;
         BigDecimal totalTTC = BigDecimal.ZERO;
         BigDecimal totalVAT = BigDecimal.ZERO;
 
-        for (InvoiceLine line : invoice.getLines()) {
-            totalHT  = totalHT.add(line.getLineAmountHT());
-            totalTTC = totalTTC.add(line.getLineAmountTTC());
-            totalVAT = totalVAT.add(line.getVatAmount());
+        for (GroupTotals group : groups.values()) {
+            group.compute(invoice.getPriceMode());
+            totalHT  = totalHT.add(group.htAmount);
+            totalVAT = totalVAT.add(group.vatAmount);
+            totalTTC = totalTTC.add(group.ttcAmount);
         }
 
         // Arrondi final des totaux à 2 décimales (exigence 6.2)
@@ -133,6 +141,64 @@ public class InvoiceCalculationService {
         line.setSpecificTax(specificTax.setScale(2, RoundingMode.HALF_UP));
         line.setDiscountAmount(discount.setScale(2, RoundingMode.HALF_UP));
         line.setVatRate(vatRate.setScale(2, RoundingMode.HALF_UP));
+    }
+
+    /**
+     * Clé de regroupement : groupe de taxation de l'article (ex. "B"), à défaut le taux de TVA de la ligne.
+     */
+    private String groupKey(InvoiceLine line) {
+        if (line.getItem() != null && line.getItem().getDefaultTaxGroup() != null) {
+            return line.getItem().getDefaultTaxGroup().getLabel();
+        }
+        return "RATE-" + (line.getVatRate() != null ? line.getVatRate().toPlainString() : "0");
+    }
+
+    /**
+     * Totaux d'un groupe de taxation (exigences 6.6, 6.7 et 6.9).
+     * <ul>
+     *   <li>Mode HT : base imposable = HT + taxe spécifique ; TVA = base × taux, arrondie à l'entier supérieur (2 déc.).</li>
+     *   <li>Mode TTC : TTC du groupe ; TVA extraite = TTC × taux / (100 + taux), arrondie à l'entier supérieur.</li>
+     * </ul>
+     */
+    private static final class GroupTotals {
+        private final BigDecimal vatRate;
+        private BigDecimal sumLineHT = BigDecimal.ZERO;
+        private BigDecimal sumLineTTC = BigDecimal.ZERO;
+        private BigDecimal sumSpecificTax = BigDecimal.ZERO;
+        BigDecimal htAmount = BigDecimal.ZERO;
+        BigDecimal vatAmount = BigDecimal.ZERO;
+        BigDecimal ttcAmount = BigDecimal.ZERO;
+
+        GroupTotals(InvoiceLine firstLine) {
+            this.vatRate = firstLine.getVatRate() != null ? firstLine.getVatRate() : BigDecimal.ZERO;
+        }
+
+        void add(InvoiceLine line) {
+            sumLineHT = sumLineHT.add(line.getLineAmountHT());
+            sumLineTTC = sumLineTTC.add(line.getLineAmountTTC());
+            if (line.getSpecificTax() != null) {
+                sumSpecificTax = sumSpecificTax.add(line.getSpecificTax());
+            }
+        }
+
+        void compute(PriceMode priceMode) {
+            if (priceMode == PriceMode.HT) {
+                BigDecimal taxableBase = sumLineHT.add(sumSpecificTax);
+                BigDecimal tax = taxableBase.multiply(vatRate)
+                        .divide(new BigDecimal("100"), 6, RoundingMode.HALF_UP)
+                        .setScale(2, RoundingMode.CEILING);
+                htAmount = sumLineHT;
+                vatAmount = tax;
+                ttcAmount = taxableBase.add(tax);
+            } else {
+                BigDecimal tax = sumLineTTC.multiply(vatRate)
+                        .divide(BigDecimal.ONE.add(vatRate.divide(new BigDecimal("100"), 6, RoundingMode.HALF_UP)).multiply(new BigDecimal("100")), 6, RoundingMode.HALF_UP)
+                        .setScale(2, RoundingMode.CEILING);
+                ttcAmount = sumLineTTC;
+                vatAmount = tax;
+                htAmount = sumLineTTC.subtract(tax);
+            }
+        }
     }
 
     /**

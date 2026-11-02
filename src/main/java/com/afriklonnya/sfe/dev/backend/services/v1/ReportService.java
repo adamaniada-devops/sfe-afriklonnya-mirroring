@@ -31,6 +31,8 @@ import java.util.concurrent.atomic.AtomicReference;
 public class ReportService {
 
     private static final ZoneOffset REFERENCE_ZONE = ZoneOffset.UTC;
+    /** ISF non encore attribué/configuré : l'IFU ne doit jamais servir d'ISF (spec §1.1, §2.3). */
+    private static final String ISF_NON_ATTRIBUE = "non attribué";
 
     private final ReportRepository reportRepository;
     private final InvoiceRepository invoiceRepository;
@@ -279,7 +281,7 @@ public class ReportService {
         return ReportXZContent.builder()
                 .taxpayerName(taxpayer.getTradeName())
                 .ifu(taxpayer.getIfu())
-                .isf(taxpayer.getIfu())
+                .isf(ISF_NON_ATTRIBUE)
                 .totalAmount(totalAmount)
                 .totalTaxable(totalTaxable)
                 .totalTax(totalTax)
@@ -333,7 +335,7 @@ public class ReportService {
         return ReportAContent.builder()
                 .taxpayerName(taxpayer.getTradeName())
                 .ifu(taxpayer.getIfu())
-                .isf(taxpayer.getIfu())
+                .isf(ISF_NON_ATTRIBUE)
                 .lines(new ArrayList<>(lineMap.values()))
                 .build();
     }
@@ -425,7 +427,7 @@ public class ReportService {
                 .reportType(report.getReportType().name())
                 .taxpayerName(report.getTaxpayer().getTradeName())
                 .ifu(report.getTaxpayer().getIfu())
-                .isf(report.getTaxpayer().getIfu())
+                .isf(ISF_NON_ATTRIBUE)
                 .generatedAt(report.getGeneratedAt())
                 .periodStart(report.getPeriodStart())
                 .periodEnd(report.getPeriodEnd())
