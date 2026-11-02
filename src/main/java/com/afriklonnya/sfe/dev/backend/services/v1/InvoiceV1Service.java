@@ -11,6 +11,7 @@ import com.afriklonnya.sfe.dev.backend.dtos.TaxpayerDTO.TaxpayerResponseDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.WithholdingTaxGroupDTO.WithholdingTaxGroupResponseDTO;
 import com.afriklonnya.sfe.dev.backend.entities.*;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceStatus;
+import com.afriklonnya.sfe.dev.backend.enums.AvoirNature;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceType;
 import com.afriklonnya.sfe.dev.backend.enums.ItemType;
 import com.afriklonnya.sfe.dev.backend.repositories.*;
@@ -676,6 +677,35 @@ public class InvoiceV1Service {
                 throw new IllegalStateException(
                         "Exigence 2.25 : Le montant TTC de la ligne " + line.getLineNumber() +
                                 " ('" + line.getItemDesignation() + "') doit être strictement positif.");
+            }
+        }
+
+        // Exigence 2.6 : chaque ligne identifie un article existant ; 2.19 : type d'article obligatoire
+        for (InvoiceLine line : invoice.getLines()) {
+            if (line.getItem() == null) {
+                throw new IllegalStateException("Exigence 2.6 : la ligne " + line.getLineNumber()
+                        + " doit référencer un article existant.");
+            }
+            if (line.getItemType() == null) {
+                line.setItemType(line.getItem().getItemType());
+            }
+            if (line.getItemType() == null) {
+                throw new IllegalStateException("Exigence 2.19 : le type d'article de la ligne "
+                        + line.getLineNumber() + " est obligatoire.");
+            }
+        }
+
+        // Exigences 2.28 et 2.29 : un avoir précise sa nature et la facture d'origine ;
+        // pour une remise, ristourne ou rabais (RRR), la référence d'origine est « RRR ».
+        if (invoice.getInvoiceType() == InvoiceType.FA || invoice.getInvoiceType() == InvoiceType.EA) {
+            if (invoice.getAvoirNature() == null) {
+                throw new IllegalStateException("Exigence 2.28 : la nature de la facture d'avoir est obligatoire.");
+            }
+            if (invoice.getAvoirNature() == AvoirNature.RRR) {
+                invoice.setOriginalInvoiceNumber("RRR");
+            } else if (invoice.getOriginalInvoiceNumber() == null || invoice.getOriginalInvoiceNumber().isBlank()) {
+                throw new IllegalStateException("Exigence 2.28 : la référence de la facture d'origine est obligatoire "
+                        + "pour un avoir (« RRR » uniquement pour une remise, ristourne ou rabais).");
             }
         }
 

@@ -15,6 +15,7 @@ import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.text.NumberFormat;
 import java.util.Base64;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -32,6 +33,30 @@ public class InvoicePdfService {
         builder.toStream(out);
         builder.run();
         return out.toByteArray();
+    }
+
+    /** Synthèse par groupe de taxation (spec §3.o à §3.q). */
+    private String buildGroupTable(List<InvoiceDataDTO.GroupLine> groups) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("        <table style=\"width:100%; border-collapse: collapse; margin-top: 8px; font-size: 10px;\">\n")
+          .append("            <thead><tr>")
+          .append("<th style=\"border:1px solid #999;\">Groupe</th>")
+          .append("<th style=\"border:1px solid #999;\">Taux</th>")
+          .append("<th style=\"border:1px solid #999;\">Total ventes HT</th>")
+          .append("<th style=\"border:1px solid #999;\">Montant taxable</th>")
+          .append("<th style=\"border:1px solid #999;\">Impôt</th>")
+          .append("</tr></thead>\n<tbody>\n");
+        for (InvoiceDataDTO.GroupLine g : groups) {
+            sb.append("<tr>")
+              .append("<td style=\"border:1px solid #999; text-align:center;\">").append(g.getGroup()).append("</td>")
+              .append("<td style=\"border:1px solid #999; text-align:center;\">").append(g.getRate()).append("</td>")
+              .append("<td style=\"border:1px solid #999; text-align:right;\">").append(g.getSalesHT()).append("</td>")
+              .append("<td style=\"border:1px solid #999; text-align:right;\">").append(g.getTaxable()).append("</td>")
+              .append("<td style=\"border:1px solid #999; text-align:right;\">").append(g.getTax()).append("</td>")
+              .append("</tr>\n");
+        }
+        sb.append("</tbody></table>\n");
+        return sb.toString();
     }
 
     private String generateQRCodeBase64(String data) throws Exception {
@@ -177,6 +202,8 @@ public class InvoicePdfService {
                 itemsHtml.toString() +
                 "            </tbody>\n" +
                 "        </table>\n" +
+                (data.getGroupSummaries() != null && !data.getGroupSummaries().isEmpty()
+                        ? buildGroupTable(data.getGroupSummaries()) : "") +
                 "        <div class=\"total-section\">Total TTC : " + data.getTotalTTC() + "</div>\n" +
                 (data.getTotalAmountInWords() != null && !data.getTotalAmountInWords().isBlank()
                         ? "        <div style=\"font-size: 10px; margin-top: 4px;\">Arrêté à : " + data.getTotalAmountInWords() + "</div>\n" : "") +

@@ -3,12 +3,15 @@ package com.afriklonnya.sfe.dev.backend.services;
 import com.afriklonnya.sfe.dev.backend.entities.Invoice;
 import com.afriklonnya.sfe.dev.backend.entities.InvoiceLine;
 import com.afriklonnya.sfe.dev.backend.enums.PriceMode;
+import com.afriklonnya.sfe.dev.backend.utils.AmountInWordsFr;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 @Service
@@ -53,6 +56,8 @@ public class InvoiceCalculationService {
         invoice.setTotalHT(totalHT.setScale(2, RoundingMode.HALF_UP));
         invoice.setTotalTTC(totalTTC.setScale(2, RoundingMode.HALF_UP));
         invoice.setTotalVAT(totalVAT.setScale(2, RoundingMode.HALF_UP));
+        // Spec §3.t : montant total TTC en lettres, généré côté serveur
+        invoice.setTotalAmountInWords(AmountInWordsFr.toWords(invoice.getTotalTTC()));
 
         // 3. Calcul du timbre quittance (si règlement en espèces) – à implémenter selon les règles
         // invoice.setTimbreQuittance(...);
@@ -146,6 +151,29 @@ public class InvoiceCalculationService {
         line.setSpecificTax(specificTax.setScale(2, RoundingMode.HALF_UP));
         line.setDiscountAmount(discount.setScale(2, RoundingMode.HALF_UP));
         line.setVatRate(vatRate.setScale(2, RoundingMode.HALF_UP));
+    }
+
+    /** Synthèse d'un groupe de taxation (spec §3.o à §3.q). */
+    public record GroupSummary(String group, BigDecimal rate, BigDecimal salesHT,
+                               BigDecimal taxableBase, BigDecimal taxAmount) {}
+
+    /**
+     * Synthèse par groupe de taxation, calculée avec la même logique que les totaux de la facture.
+     * À appeler après {@link #calculateInvoice(Invoice)}.
+     */
+    public List<GroupSummary> summarizeByGroup(Invoice invoice) {
+        Map<String, GroupTotals> groups = new LinkedHashMap<>();
+        for (InvoiceLine line : invoice.getLines()) {
+            groups.computeIfAbsent(groupKey(line), k -> new GroupTotals(line)).add(line);
+        }
+        List<GroupSummary> summaries = new ArrayList<>();
+        for (Map.Entry<String, GroupTotals> entry : groups.entrySet()) {
+            GroupTotals g = entry.getValue();
+            g.compute(invoice.getPriceMode());
+            summaries.add(new GroupSummary(entry.getKey(), g.vatRate, g.htAmount,
+                    g.htAmount.add(g.sumSpecificTax), g.vatAmount));
+        }
+        return summaries;
     }
 
     /**

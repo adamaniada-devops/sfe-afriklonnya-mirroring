@@ -25,6 +25,7 @@ import java.util.stream.Collectors;
 public class InvoicePdfMapperService {
 
         private final InvoiceRepository invoiceRepository;
+        private final com.afriklonnya.sfe.dev.backend.services.InvoiceCalculationService invoiceCalculationService;
 
         @Transactional(readOnly = true)
         public InvoiceDataDTO buildInvoiceData(UUID invoiceId) {
@@ -67,7 +68,13 @@ public class InvoicePdfMapperService {
                         }
                         return InvoiceItem.builder()
                                 .numero(line.getLineNumber())
-                                .designation(line.getItemDesignation() + itemTypeCode)
+                                .designation(line.getItemDesignation() + itemTypeCode
+                                        // Spec §3.n : remise ou modification du prix affichée sur la ligne
+                                        + (line.getDiscountAmount() != null && line.getDiscountAmount().signum() > 0
+                                        ? " — remise " + line.getDiscountAmount().stripTrailingZeros().toPlainString() + " %" : "")
+                                        // Spec §3.v et §6.8 : taxe spécifique affichée par article
+                                        + (line.getSpecificTax() != null && line.getSpecificTax().signum() > 0
+                                        ? " — taxe spécifique : " + formatAmount(line.getSpecificTax()) + " FCFA" : ""))
                                 .prixUnitaire(formatAmount(line.getUnitPriceHT()) + " FCFA")
                                 .quantite(line.getQuantity().intValue())
                                 .quantiteLabel(formatQuantity(line.getQuantity()))
@@ -149,6 +156,15 @@ public class InvoicePdfMapperService {
                                 ? invoice.getIssueDateTime().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))
                                 : "")
                         .psvbLabel(psvbLabel)
+                        .groupSummaries(invoiceCalculationService.summarizeByGroup(invoice).stream()
+                                .map(g -> InvoiceDataDTO.GroupLine.builder()
+                                        .group(g.group())
+                                        .rate(g.rate().stripTrailingZeros().toPlainString() + " %")
+                                        .salesHT(formatAmount(g.salesHT()))
+                                        .taxable(formatAmount(g.taxableBase()))
+                                        .tax(formatAmount(g.taxAmount()))
+                                        .build())
+                                .toList())
                         .paymentLines(paymentLines)
                         .company(company)
                         .client(client)

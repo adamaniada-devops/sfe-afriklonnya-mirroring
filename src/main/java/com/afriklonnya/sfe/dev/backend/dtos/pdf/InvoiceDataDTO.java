@@ -36,6 +36,19 @@ public class InvoiceDataDTO {
     private String issueDateTime;                     // Date/heure d'établissement dd/MM/yyyy HH:mm (spec §3.w)
     private String psvbLabel;                         // "PRECOMPTE PSVB (x %) : montant" si applicable (spec §6.10)
     private List<String> paymentLines;                // Modes de paiement (spec §3.u)
+    private List<GroupLine> groupSummaries;           // Synthèse par groupe de taxation (spec §3.o à §3.q)
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class GroupLine {
+        private String group;     // Étiquette du groupe de taxation (A à P)
+        private String rate;      // Taux appliqué, ex. « 18 % »
+        private String salesHT;   // Total des ventes HT du groupe
+        private String taxable;   // Montant taxable (HT + taxe spécifique)
+        private String tax;       // Montant de l'impôt du groupe
+    }
 
     // ===================== SOUS-DTO EXISTANTS =====================
 

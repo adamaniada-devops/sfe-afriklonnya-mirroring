@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -87,6 +88,26 @@ class InvoiceCalculationServiceTest {
         IllegalStateException ex = assertThrows(IllegalStateException.class,
                 () -> service.calculateInvoice(invoice));
         assertEquals(true, ex.getMessage().contains("2 décimales"));
+    }
+
+    @Test
+    void synthese_parGroupe_etTotalEnLettres() {
+        // Spec §3.o à §3.q : groupe B 18 % (1 000 HT) et groupe C 10 % (500 HT)
+        Invoice invoice = invoice(PriceMode.HT,
+                line("B", "18", "1", "1000"),
+                line("C", "10", "1", "500"));
+
+        service.calculateInvoice(invoice);
+        List<InvoiceCalculationService.GroupSummary> summary = service.summarizeByGroup(invoice);
+
+        assertEquals(2, summary.size());
+        assertEquals(0, new BigDecimal("1000.00").compareTo(summary.get(0).salesHT()));
+        assertEquals(0, new BigDecimal("180.00").compareTo(summary.get(0).taxAmount()));
+        assertEquals(0, new BigDecimal("500.00").compareTo(summary.get(1).taxableBase()));
+        assertEquals(0, new BigDecimal("50.00").compareTo(summary.get(1).taxAmount()));
+        // Total TTC = 1 500 + 180 + 50 = 1 730
+        assertEquals(0, new BigDecimal("1730.00").compareTo(invoice.getTotalTTC()));
+        assertEquals("Mille sept cent trente francs CFA", invoice.getTotalAmountInWords());
     }
 
     @Test
