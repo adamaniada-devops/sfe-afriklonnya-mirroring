@@ -34,6 +34,12 @@ public class ReportService {
     /** ISF non encore attribué/configuré : l'IFU ne doit jamais servir d'ISF (spec §1.1, §2.3). */
     private static final String ISF_NON_ATTRIBUE = "non attribué";
 
+    /** ISF du contribuable (attribué par l'Administration), sinon marqueur explicite. */
+    private static String isfOf(Taxpayer taxpayer) {
+        String isf = taxpayer != null ? taxpayer.getIsf() : null;
+        return isf != null && !isf.isBlank() ? isf : ISF_NON_ATTRIBUE;
+    }
+
     private final ReportRepository reportRepository;
     private final InvoiceRepository invoiceRepository;
     private final TaxpayerRepository taxpayerRepository;
@@ -281,7 +287,7 @@ public class ReportService {
         return ReportXZContent.builder()
                 .taxpayerName(taxpayer.getTradeName())
                 .ifu(taxpayer.getIfu())
-                .isf(ISF_NON_ATTRIBUE)
+                .isf(isfOf(taxpayer))
                 .totalAmount(totalAmount)
                 .totalTaxable(totalTaxable)
                 .totalTax(totalTax)
@@ -335,7 +341,7 @@ public class ReportService {
         return ReportAContent.builder()
                 .taxpayerName(taxpayer.getTradeName())
                 .ifu(taxpayer.getIfu())
-                .isf(ISF_NON_ATTRIBUE)
+                .isf(isfOf(taxpayer))
                 .lines(new ArrayList<>(lineMap.values()))
                 .build();
     }
@@ -427,7 +433,7 @@ public class ReportService {
                 .reportType(report.getReportType().name())
                 .taxpayerName(report.getTaxpayer().getTradeName())
                 .ifu(report.getTaxpayer().getIfu())
-                .isf(ISF_NON_ATTRIBUE)
+                .isf(isfOf(report.getTaxpayer()))
                 .generatedAt(report.getGeneratedAt())
                 .periodStart(report.getPeriodStart())
                 .periodEnd(report.getPeriodEnd())

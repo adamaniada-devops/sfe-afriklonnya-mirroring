@@ -53,6 +53,10 @@ public class InvoiceV1Service {
     private final TaxGroupRepository taxGroupRepository;
     private final WithholdingTaxGroupRepository withholdingTaxGroupRepository;
     private final InvoiceLineRepository invoiceLineRepository;
+    /** Spec SFE §2.27 : au moins 8 lignes de commentaire, codes officiels A à H (annexe « Lignes de commentaires »). */
+    private static final int MAX_COMMENT_LINES = 8;
+    private static final Set<String> OFFICIAL_COMMENT_CODES = Set.of("A", "B", "C", "D", "E", "F", "G", "H");
+
     private final PaymentRepository paymentRepository;
     private final CommentLineRepository commentLineRepository;
     private final InvoiceCalculationService calculationService;
@@ -671,6 +675,25 @@ public class InvoiceV1Service {
                 throw new IllegalStateException(
                         "Exigence 2.25 : Le montant TTC de la ligne " + line.getLineNumber() +
                                 " ('" + line.getItemDesignation() + "') doit être strictement positif.");
+            }
+        }
+
+        // Exigence 2.27 : lignes de commentaire, 8 au maximum, codes officiels A à H, sans doublon.
+        if (invoice.getComments() != null) {
+            if (invoice.getComments().size() > MAX_COMMENT_LINES) {
+                throw new IllegalStateException("Exigence 2.27 : une facture ne peut pas dépasser "
+                        + MAX_COMMENT_LINES + " lignes de commentaire.");
+            }
+            Set<String> seenCodes = new HashSet<>();
+            for (CommentLine comment : invoice.getComments()) {
+                String code = comment.getCode();
+                if (code == null || !OFFICIAL_COMMENT_CODES.contains(code)) {
+                    throw new IllegalStateException("Exigence 2.27 : code de commentaire invalide '"
+                            + code + "' (codes admis : A à H).");
+                }
+                if (!seenCodes.add(code)) {
+                    throw new IllegalStateException("Exigence 2.27 : code de commentaire en double '" + code + "'.");
+                }
             }
         }
 

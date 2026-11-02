@@ -115,6 +115,10 @@ public class Invoice extends IdentifiableEntity {
     @JoinColumn(name = "psvb_group_id", nullable = false)
     private WithholdingTaxGroup psvbGroup;
 
+    /** Montant du PSVB = total TTC × taux du groupe PSVB / 100, arrondi à 2 décimales (spec §6.10). */
+    @Column(name = "psvb_amount", precision = 19, scale = 2)
+    private BigDecimal psvbAmount;
+
     // --- ÉLÉMENTS DE SÉCURITÉ ---
     @Embedded
     private SecurityElements securityElements;

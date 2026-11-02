@@ -103,6 +103,7 @@ public class InvoiceDTO {
 
         private TaxGroupResponseDTO taxGroup;
         private WithholdingTaxGroupResponseDTO psvbGroup;
+        private BigDecimal psvbAmount;
 
         private BigDecimal totalHT;
         private BigDecimal totalVAT;

@@ -96,9 +96,13 @@ public class ElectronicJournalV1Service {
      * transaction (ou au moins d'une session Hibernate ouverte) si le snapshot contient
      * des entités JPA avec des relations lazy.</p>
      */
+    @Transactional
     public void logEvent(ElectronicJournalDTO.EventContext context) {
+        // Exigence officielle (spec SFE §2.23, arrêté 2025-0047 art. 23) : écriture synchrone dans la
+        // transaction appelante. Une écriture asynchrone pouvait échouer sans trace et casser l'ordre
+        // du chaînage SHA-256 ; une erreur ici remonte et annule l'opération métier.
         PreparedJournalEntry prepared = prepareEntry(context);
-        self.persistAsync(prepared);
+        persist(prepared, "SYNC");
     }
 
     /**

@@ -210,9 +210,9 @@ public class InvoiceCalculationService {
             BigDecimal psvbAmount = invoice.getTotalTTC()
                     .multiply(rate)
                     .divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
-            // À ajouter à Invoice : champ psvbAmount (BigDecimal)
-            // invoice.setPsvbAmount(psvbAmount);
+            invoice.setPsvbAmount(psvbAmount);
+        } else {
+            invoice.setPsvbAmount(BigDecimal.ZERO);
         }
-        // Sinon, pas de PSVB
     }
 }

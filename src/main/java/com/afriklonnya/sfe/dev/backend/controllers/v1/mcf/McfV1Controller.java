@@ -133,7 +133,12 @@ public class McfV1Controller {
                     log.error("ALERTE CRITIQUE [DGI §2.31] : Audit distant dépassé ({} jours).", days);
                 } else {
                     this.systemAlertActive = false;
-                    log.info("Vérification réglementaire OK (Audit il y a {} jours).", days);
+                    if (days > 1) {
+                        // Annexe SECeF C2h : informer l'utilisateur si la dernière connexion date de plus d'1 jour
+                        log.warn("Information [Annexe C2h] : dernière connexion DGI il y a {} jours.", days);
+                    } else {
+                        log.info("Vérification réglementaire OK (Audit il y a {} jours).", days);
+                    }
                 }
             } else {
                 log.warn("Réponse C2h invalide : {}", c2.getData());

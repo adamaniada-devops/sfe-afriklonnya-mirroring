@@ -65,6 +65,20 @@ class InvoiceCalculationServiceTest {
         assertEquals(new BigDecimal("112.50"), invoice.getTotalHT());
     }
 
+    @Test
+    void psvb_calculeSurTtcEtPersiste() {
+        // PSVB groupe A (2 %) sur TTC 1180 → 23,60 (spec §6.10)
+        Invoice invoice = invoice(PriceMode.TTC, line("B", "18", "1", "1180"));
+        com.afriklonnya.sfe.dev.backend.entities.WithholdingTaxGroup psvb =
+                new com.afriklonnya.sfe.dev.backend.entities.WithholdingTaxGroup();
+        psvb.setTaxRate(new BigDecimal("2"));
+        invoice.setPsvbGroup(psvb);
+
+        service.calculateInvoice(invoice);
+
+        assertEquals(new BigDecimal("23.60"), invoice.getPsvbAmount());
+    }
+
     // ───────────── Fabriques de données de test ─────────────
 
     private static Invoice invoice(PriceMode mode, InvoiceLine... lines) {

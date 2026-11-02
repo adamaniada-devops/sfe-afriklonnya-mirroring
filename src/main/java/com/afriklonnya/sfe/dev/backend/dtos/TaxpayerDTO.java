@@ -48,6 +48,9 @@ public class TaxpayerDTO {
         @Size(max = 150, message = "Le service des impôts ne peut pas dépasser 150 caractères")
         private String taxOffice;
 
+        @Size(max = 20, message = "L'ISF ne peut pas dépasser 20 caractères")
+        private String isf;
+
         @Size(max = 100, message = "Le régime d'imposition ne peut pas dépasser 100 caractères")
         private String taxRegime;
 
@@ -72,6 +75,9 @@ public class TaxpayerDTO {
         private String phone;
         private String email;
         private String taxOffice;
+
+        @Size(max = 20, message = "L'ISF ne peut pas dépasser 20 caractères")
+        private String isf;
         private String taxRegime;
         private String logoUrl;
 
@@ -115,6 +121,9 @@ public class TaxpayerDTO {
 
         @Size(max = 150, message = "Le service des impôts ne peut pas dépasser 150 caractères")
         private String taxOffice;
+
+        @Size(max = 20, message = "L'ISF ne peut pas dépasser 20 caractères")
+        private String isf;
 
         @Size(max = 100, message = "Le régime d'imposition ne peut pas dépasser 100 caractères")
         private String taxRegime;

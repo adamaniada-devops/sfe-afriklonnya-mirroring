@@ -49,6 +49,13 @@ public class Taxpayer extends IdentifiableEntity {
     @Column(name = "tax_office", length = 150)
     private String taxOffice;
 
+    /**
+     * ISF : identifiant du système de facturation attribué par l'Administration (spec SFE §1.1, §2.3).
+     * Distinct de l'IFU du contribuable. Null tant que l'ISF n'est pas attribué.
+     */
+    @Column(name = "sfe_isf", length = 20)
+    private String isf;
+
     @Column(name = "tax_regime", length = 100)
     private String taxRegime;
 
@@ -72,6 +79,7 @@ public class Taxpayer extends IdentifiableEntity {
         this.phone = sanitize(this.phone, 20);
         this.email = sanitize(this.email, 100);
         this.taxOffice = sanitize(this.taxOffice, 150);
+        this.isf = sanitize(this.isf, 20);
         this.taxRegime = sanitize(this.taxRegime, 100);
         this.logoUrl = sanitize(this.logoUrl, 500);
     }

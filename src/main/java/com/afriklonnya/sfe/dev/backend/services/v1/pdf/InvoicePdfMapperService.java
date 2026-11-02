@@ -125,9 +125,9 @@ public class InvoicePdfMapperService {
                         && invoice.getPsvbGroup().getTaxRate() != null
                         && invoice.getPsvbGroup().getTaxRate().signum() > 0) {
                         BigDecimal rate = invoice.getPsvbGroup().getTaxRate();
-                        BigDecimal psvbAmount = invoice.getTotalTTC()
-                                .multiply(rate)
-                                .divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
+                        BigDecimal psvbAmount = invoice.getPsvbAmount() != null
+                                ? invoice.getPsvbAmount()
+                                : invoice.getTotalTTC().multiply(rate).divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP);
                         psvbLabel = "PRECOMPTE PSVB (" + rate.stripTrailingZeros().toPlainString()
                                 + " %) : " + formatAmount(psvbAmount) + " FCFA";
                 }
@@ -173,10 +173,8 @@ public class InvoicePdfMapperService {
          * Ne jamais imprimer l'IFU du contribuable à la place de l'ISF.
          */
         private String isfOf(Invoice invoice) {
-                if (invoice.getSystemInfo() != null && invoice.getSystemInfo().getIsf() != null) {
-                        return invoice.getSystemInfo().getIsf();
-                }
-                return "non attribué";
+                String isf = invoice.getTaxpayer() != null ? invoice.getTaxpayer().getIsf() : null;
+                return isf != null && !isf.isBlank() ? isf : "non attribué";
         }
 
         /** Quantité avec jusqu'à 3 décimales, sans zéros inutiles (spec §6.1). */
