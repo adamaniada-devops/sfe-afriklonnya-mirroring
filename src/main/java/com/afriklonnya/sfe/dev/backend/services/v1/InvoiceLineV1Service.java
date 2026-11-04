@@ -42,6 +42,7 @@ public class InvoiceLineV1Service {
     private final ModelMapper modelMapper;
     private final InvoiceCalculationService calculationService;
     private final StockMovementV1Service stockMovementService;
+    private final InvoiceApprovalService approvalService;
 
     // =============== MÉTHODE UTILITAIRE ===============
 
@@ -127,7 +128,8 @@ public class InvoiceLineV1Service {
             log.debug("Stock retiré pour l'article {} : {} unités", line.getItem().getItemCode(), line.getQuantity());
         }
 
-        // 7. Recalcul des totaux de la facture
+        // 7. Recalcul des totaux de la facture (une modification annule une validation existante)
+        approvalService.resetValidationIfValidated(invoice);
         Invoice recalculatedInvoice = calculationService.calculateInvoice(invoice);
         invoiceRepository.save(recalculatedInvoice);
 
@@ -298,7 +300,8 @@ public class InvoiceLineV1Service {
             // 3. Sauvegarde de la ligne
             existing = invoiceLineRepository.save(existing);
 
-            // 4. Recalcul des totaux de la facture
+            // 4. Recalcul des totaux de la facture (une modification annule une validation existante)
+            approvalService.resetValidationIfValidated(invoice);
             Invoice recalculatedInvoice = calculationService.calculateInvoice(invoice);
             invoiceRepository.save(recalculatedInvoice);
         }
@@ -333,6 +336,7 @@ public class InvoiceLineV1Service {
 
         // 3. Recalcul des totaux de la facture
         if (invoice != null && !invoice.getDeleted()) {
+            approvalService.resetValidationIfValidated(invoice);
             Invoice recalculatedInvoice = calculationService.calculateInvoice(invoice);
             invoiceRepository.save(recalculatedInvoice);
         }
@@ -369,6 +373,7 @@ public class InvoiceLineV1Service {
                 .distinct()
                 .filter(inv -> !inv.getDeleted())
                 .forEach(inv -> {
+                    approvalService.resetValidationIfValidated(inv);
                     Invoice recalculated = calculationService.calculateInvoice(inv);
                     invoiceRepository.save(recalculated);
                 });

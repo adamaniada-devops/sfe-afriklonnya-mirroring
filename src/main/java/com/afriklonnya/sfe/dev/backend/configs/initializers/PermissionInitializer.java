@@ -117,6 +117,7 @@ public class PermissionInitializer {
             createPermission("SFE_INVOICE_DELETE", "Supprimer une facture"),
             createPermission("SFE_INVOICE_BULK_DELETE", "Supprimer des factures en masse"),
             createPermission("SFE_INVOICE_CERTIFY", "Certifier une facture auprès du MCF"),
+            createPermission("SFE_INVOICE_VALIDATE", "Valider ou rejeter une facture initialisée (checker)"),
             createPermission("SFE_INVOICE_MARK_DUPLICATE", "Marquer une facture comme duplicata"),
 
             // --- GESTION DES LIGNES DE FACTURE ---

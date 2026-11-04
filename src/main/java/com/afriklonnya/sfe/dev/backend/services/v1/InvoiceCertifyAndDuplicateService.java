@@ -30,6 +30,7 @@ public class InvoiceCertifyAndDuplicateService {
         private final ElectronicJournalV1Service journalService;
         private final UserUtils userUtils;
         private final CounterService counterService;
+        private final InvoiceApprovalService approvalService;
 
         // ═══════════════════════════════════════════════════════════════════════
         // CERTIFICATION via le flux SECeF BF ST 1.1
@@ -48,6 +49,9 @@ public class InvoiceCertifyAndDuplicateService {
                 String userId = userUtils.getCurrentUserUsername();
                 // ✅ IP récupérée via la source unique IpUtils
                 String clientIp = IpUtils.getClientIp();
+
+                // ─── Circuit maker / checker / certifier : contrôle AVANT tout appel MCF ───
+                approvalService.assertCertifiable(invoice, userId);
 
                 // ─── Certification via flux MCF (8 étapes) ───
                 log.info("🚀 Démarrage certification de la facture {}", invoice.getInvoiceNumber());
@@ -89,7 +93,10 @@ public class InvoiceCertifyAndDuplicateService {
                 // ─── Mise à jour de la facture ───
                 invoice.setSecurityElements(securityElements);
                 invoice.setStatus(InvoiceStatus.CERTIFIED);
+                invoice.setCertifiedBy(userId);
                 invoice = invoiceRepository.save(invoice);
+
+                approvalService.onInvoiceCertified(invoice, userId);
 
                 // ─── Journalisation ───
                 journalService.logEvent(ElectronicJournalDTO.EventContext.builder()

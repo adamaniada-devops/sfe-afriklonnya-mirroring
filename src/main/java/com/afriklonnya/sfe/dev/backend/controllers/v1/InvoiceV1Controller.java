@@ -4,6 +4,7 @@ import com.afriklonnya.sfe.dev.backend.dtos.InvoiceDTO.*;
 import com.afriklonnya.sfe.dev.backend.dtos.pdf.InvoiceDataDTO;
 import com.afriklonnya.sfe.dev.backend.entities.Invoice;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceStatus;
+import com.afriklonnya.sfe.dev.backend.services.v1.InvoiceApprovalService;
 import com.afriklonnya.sfe.dev.backend.services.v1.InvoiceCertifyAndDuplicateService;
 import com.afriklonnya.sfe.dev.backend.services.v1.InvoiceV1Service;
 import com.afriklonnya.sfe.dev.backend.services.v1.pdf.InvoicePdfMapperService;
@@ -38,6 +39,7 @@ public class InvoiceV1Controller {
 
     private final InvoiceV1Service invoiceService;
     private final InvoiceCertifyAndDuplicateService certifyAndDuplicateService;
+    private final InvoiceApprovalService approvalService;
     private final InvoicePdfMapperService invoicePdfMapperService;
     private final InvoicePdfService invoicePdfService;
 
@@ -98,6 +100,30 @@ public class InvoiceV1Controller {
     public ResponseEntity<InvoiceResponseDTO> markInvoiceAsDuplicate(@PathVariable UUID id) {
         InvoiceResponseDTO response = certifyAndDuplicateService.markInvoiceAsDuplicate(id);
         return ResponseEntity.ok(response);
+    }
+
+    // ==================== CIRCUIT MAKER / CHECKER / CERTIFIER ====================
+
+    @PostMapping("/{id}/submit")
+    @Operation(summary = "Maker : soumettre (à nouveau) une facture à la validation")
+    @PreAuthorize("hasAuthority('SFE_INVOICE_CREATE')")
+    public ResponseEntity<InvoiceResponseDTO> submitInvoice(@PathVariable UUID id) {
+        return ResponseEntity.ok(invoiceService.mapToResponseDTO(approvalService.submit(id)));
+    }
+
+    @PostMapping("/{id}/validate")
+    @Operation(summary = "Checker : valider une facture (distinct du maker) — notifie les certifiers")
+    @PreAuthorize("hasAuthority('SFE_INVOICE_VALIDATE')")
+    public ResponseEntity<InvoiceResponseDTO> validateInvoice(@PathVariable UUID id) {
+        return ResponseEntity.ok(invoiceService.mapToResponseDTO(approvalService.validate(id)));
+    }
+
+    @PostMapping("/{id}/reject")
+    @Operation(summary = "Checker : rejeter une facture avec un motif — renvoie au maker")
+    @PreAuthorize("hasAuthority('SFE_INVOICE_VALIDATE')")
+    public ResponseEntity<InvoiceResponseDTO> rejectInvoice(@PathVariable UUID id,
+                                                            @Valid @RequestBody InvoiceRejectDTO body) {
+        return ResponseEntity.ok(invoiceService.mapToResponseDTO(approvalService.reject(id, body.getReason())));
     }
 
     @GetMapping("/{id}/pdf")

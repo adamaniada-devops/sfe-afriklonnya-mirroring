@@ -10,6 +10,7 @@ import com.afriklonnya.sfe.dev.backend.dtos.TaxGroupDTO.TaxGroupResponseDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.TaxpayerDTO.TaxpayerResponseDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.WithholdingTaxGroupDTO.WithholdingTaxGroupResponseDTO;
 import com.afriklonnya.sfe.dev.backend.entities.*;
+import com.afriklonnya.sfe.dev.backend.enums.InvoiceApprovalStatus;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceStatus;
 import com.afriklonnya.sfe.dev.backend.enums.AvoirNature;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceType;
@@ -35,6 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -67,6 +69,7 @@ public class InvoiceV1Service {
     private final ModelMapper modelMapper;
     private final ElectronicJournalV1Service journalService;
     private final UserUtils userUtils;
+    private final InvoiceApprovalService approvalService;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -267,6 +270,8 @@ public class InvoiceV1Service {
         // ─────────────────────────────────────────────────────────────────────────────
         // 10. Journalisation
         // ─────────────────────────────────────────────────────────────────────────────
+        approvalService.onInvoiceInitiated(savedInvoice);
+
         String userId = userUtils.getCurrentUserUsername();
         String clientIp = IpUtils.getClientIp();
 
@@ -344,6 +349,11 @@ public class InvoiceV1Service {
         if (operatorFullName != null) {
             invoice.setOperatorName(operatorFullName);
         }
+
+        // Circuit maker/checker : l'initiateur est l'utilisateur connecté (non modifiable par le client)
+        invoice.setInitiatedBy(userUtils.getCurrentUserUsername());
+        invoice.setInitiatedAt(Instant.now());
+        invoice.setApprovalStatus(InvoiceApprovalStatus.PENDING_VALIDATION);
 
         invoice.setTaxpayer(taxpayer);
         invoice.setPointOfSale(pointOfSale);
@@ -456,6 +466,10 @@ public class InvoiceV1Service {
             hasChanges = true;
         }
         if (updateDTO.getStatus() != null) {
+            if (updateDTO.getStatus() == InvoiceStatus.CERTIFIED && existing.getStatus() != InvoiceStatus.CERTIFIED) {
+                throw new IllegalStateException(
+                        "Le statut CERTIFIED ne peut être obtenu que par la certification MCF (POST /certify).");
+            }
             existing.setStatus(updateDTO.getStatus());
             hasChanges = true;
         }
@@ -532,6 +546,8 @@ public class InvoiceV1Service {
         Invoice invoiceToReturn = existing;
 
         if (hasChanges) {
+            // Circuit maker/checker : une correction après validation annule la validation
+            approvalService.resetValidationIfValidated(existing);
             Invoice recalculated = calculationService.calculateInvoice(existing);
             validateInvoiceAmounts(recalculated);
             invoiceToReturn = invoiceRepository.save(recalculated);

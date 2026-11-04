@@ -23,6 +23,7 @@ import com.afriklonnya.sfe.dev.backend.dtos.WithholdingTaxGroupDTO.WithholdingTa
 import com.afriklonnya.sfe.dev.backend.entities.embeddables.SecurityElements;
 import com.afriklonnya.sfe.dev.backend.entities.embeddables.SystemInfo;
 import com.afriklonnya.sfe.dev.backend.enums.AvoirNature;
+import com.afriklonnya.sfe.dev.backend.enums.InvoiceApprovalStatus;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceStatus;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceType;
 import com.afriklonnya.sfe.dev.backend.enums.ItemType;
@@ -30,6 +31,7 @@ import com.afriklonnya.sfe.dev.backend.enums.PaymentMode;
 import com.afriklonnya.sfe.dev.backend.enums.PriceMode;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -119,9 +121,31 @@ public class InvoiceDTO {
 
         private InvoiceStatus status;
 
+        private InvoiceApprovalStatus approvalStatus;
+        private String initiatedBy;
+        private Instant initiatedAt;
+        private String validatedBy;
+        private Instant validatedAt;
+        private String rejectedBy;
+        private Instant rejectedAt;
+        private String rejectionReason;
+        private String certifiedBy;
+
         private List<InvoiceLineResponseDTO> lines;
         private List<InvoicePaymentResponseDTO> payments;
         private List<InvoiceCommentLineResponseDTO> comments;
+    }
+
+    /** Corps de la demande de rejet par le checker. */
+    @Getter
+    @Setter
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class InvoiceRejectDTO {
+
+        @NotBlank(message = "Le motif du rejet est obligatoire")
+        @Size(max = 500, message = "Le motif du rejet ne peut dépasser 500 caractères")
+        private String reason;
     }
 
     @Getter

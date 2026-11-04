@@ -4,6 +4,7 @@ import com.afriklonnya.sfe.dev.backend.entities.commons.IdentifiableEntity;
 import com.afriklonnya.sfe.dev.backend.entities.embeddables.SecurityElements;
 import com.afriklonnya.sfe.dev.backend.entities.embeddables.SystemInfo;
 import com.afriklonnya.sfe.dev.backend.enums.AvoirNature;
+import com.afriklonnya.sfe.dev.backend.enums.InvoiceApprovalStatus;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceStatus;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceType;
 import com.afriklonnya.sfe.dev.backend.enums.PriceMode;
@@ -16,6 +17,7 @@ import org.hibernate.annotations.SQLDelete;
 import org.hibernate.annotations.Where;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -140,6 +142,39 @@ public class Invoice extends IdentifiableEntity {
     @Column(name = "status", nullable = false, length = 20)
     @Builder.Default
     private InvoiceStatus status = InvoiceStatus.PENDING_SIGNATURE;
+
+    // --- CIRCUIT MAKER / CHECKER / CERTIFIER ---
+    @Enumerated(EnumType.STRING)
+    @Column(name = "approval_status", length = 30)
+    private InvoiceApprovalStatus approvalStatus;
+
+    /** Maker : utilisateur qui a initialisé la facture. */
+    @Column(name = "initiated_by", length = 100)
+    private String initiatedBy;
+
+    @Column(name = "initiated_at")
+    private Instant initiatedAt;
+
+    /** Checker : utilisateur qui a validé la facture (distinct du maker). */
+    @Column(name = "validated_by", length = 100)
+    private String validatedBy;
+
+    @Column(name = "validated_at")
+    private Instant validatedAt;
+
+    /** Checker : utilisateur qui a rejeté la facture, renvoyée au maker. */
+    @Column(name = "rejected_by", length = 100)
+    private String rejectedBy;
+
+    @Column(name = "rejected_at")
+    private Instant rejectedAt;
+
+    @Column(name = "rejection_reason", length = 500)
+    private String rejectionReason;
+
+    /** Certifier : utilisateur qui a certifié la facture auprès du MCF. */
+    @Column(name = "certified_by", length = 100)
+    private String certifiedBy;
 
     // --- PAIEMENTS (relation OneToMany) ---
     // ⭐ AJOUT : @JsonManagedReference("invoice-payments")

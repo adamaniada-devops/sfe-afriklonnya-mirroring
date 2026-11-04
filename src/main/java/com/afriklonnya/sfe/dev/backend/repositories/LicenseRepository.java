@@ -28,4 +28,14 @@ public interface LicenseRepository extends JpaRepository<LicenseEntity, UUID>, J
             @Param("ifu") String ifu,
             @Param("today") LocalDate today
     );
+
+    /** Licences dont l'échéance tombe dans la fenêtre [from, to] (alertes d'expiration). */
+    @Query("""
+           SELECT l FROM LicenseEntity l
+           WHERE l.expiryDate BETWEEN :from AND :to
+           """)
+    List<LicenseEntity> findExpiringBetween(
+            @Param("from") LocalDate from,
+            @Param("to") LocalDate to
+    );
 }

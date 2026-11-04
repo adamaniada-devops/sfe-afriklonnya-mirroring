@@ -64,4 +64,30 @@ public interface UserRepository extends JpaRepository<User, UUID>, JpaSpecificat
     @Transactional
     @Query("UPDATE User u SET u.deleted = true WHERE u.id IN :ids")
     void softDeleteAllById(@Param("ids") List<UUID> ids);
+
+    /**
+     * Utilisateurs actifs d'un contribuable disposant d'une permission donnée
+     * (destinataires des étapes checker / certifier).
+     */
+    @Query("""
+            SELECT DISTINCT u FROM User u
+            JOIN u.profile p
+            JOIN p.taxpayer t
+            JOIN p.permissions perm
+            WHERE t.id = :taxpayerId
+              AND perm.name = :permissionName
+              AND u.active = true
+            """)
+    List<User> findActiveUsersByTaxpayerAndPermission(@Param("taxpayerId") UUID taxpayerId,
+                                                      @Param("permissionName") String permissionName);
+
+    /** Tous les utilisateurs actifs d'un contribuable (ex. alerte de licence). */
+    @Query("""
+            SELECT u FROM User u
+            JOIN u.profile p
+            JOIN p.taxpayer t
+            WHERE t.id = :taxpayerId
+              AND u.active = true
+            """)
+    List<User> findActiveUsersByTaxpayer(@Param("taxpayerId") UUID taxpayerId);
 }
