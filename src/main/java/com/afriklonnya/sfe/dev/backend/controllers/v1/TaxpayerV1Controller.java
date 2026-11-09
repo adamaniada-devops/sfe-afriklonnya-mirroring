@@ -17,6 +17,7 @@ import com.afriklonnya.sfe.dev.backend.entities.Taxpayer;
 import com.afriklonnya.sfe.dev.backend.services.v1.TaxpayerV1Service;
 import com.afriklonnya.sfe.dev.backend.specifications.TaxpayerSpecification;
 import com.afriklonnya.sfe.dev.backend.utils.CustomPageableUtils;
+import com.afriklonnya.sfe.dev.backend.utils.UserUtils;
 
 import java.util.List;
 import java.util.Map;
@@ -29,6 +30,7 @@ import java.util.UUID;
 public class TaxpayerV1Controller {
 
     private final TaxpayerV1Service taxpayerService;
+    private final UserUtils userUtils;
 
     @PostMapping
     @Operation(summary = "Créer un contribuable")
@@ -57,6 +59,17 @@ public class TaxpayerV1Controller {
         );
         Page<TaxpayerResponseDTO> response = taxpayerService.getAllTaxpayers(spec, pageable);
         return ResponseEntity.ok(response);
+    }
+
+    @GetMapping("/me")
+    @Operation(summary = "Contribuable rattaché à l'utilisateur connecté")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<TaxpayerResponseDTO> getCurrentTaxpayer() {
+        UUID taxpayerId = userUtils.getCurrentUserTaxpayerId();
+        if (taxpayerId == null) {
+            throw new IllegalStateException("Aucun contribuable associé à l'utilisateur connecté.");
+        }
+        return ResponseEntity.ok(taxpayerService.getTaxpayerById(taxpayerId));
     }
 
     @GetMapping("/{id}")
