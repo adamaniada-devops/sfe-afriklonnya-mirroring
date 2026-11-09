@@ -94,6 +94,14 @@ public class InvoiceV1Controller {
         return ResponseEntity.ok(response);
     }
 
+    @GetMapping("/certification-policy")
+    @Operation(summary = "Politique de certification : dérogation à la séparation des tâches")
+    @PreAuthorize("hasAuthority('SFE_INVOICE_VIEW')")
+    public ResponseEntity<java.util.Map<String, Boolean>> certificationPolicy() {
+        return ResponseEntity.ok(java.util.Map.of(
+                "allowSelfCertification", approvalService.isSelfCertificationAllowed()));
+    }
+
     @PutMapping("/{id}/duplicate")
     @Operation(summary = "Marquer une facture comme duplicata (passer is_duplicate à true)")
     @PreAuthorize("hasAuthority('SFE_INVOICE_UPDATE')")

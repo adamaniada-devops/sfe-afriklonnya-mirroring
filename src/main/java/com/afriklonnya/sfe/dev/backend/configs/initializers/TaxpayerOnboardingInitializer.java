@@ -143,7 +143,6 @@ public class TaxpayerOnboardingInitializer {
             "SFE_PERMISSION_DELETE",
             "SFE_PERMISSION_BULK_DELETE",
             "SFE_TAXPAYER_CREATE",
-            "SFE_TAXPAYER_UPDATE",
             "SFE_TAXPAYER_DELETE",
             "SFE_TAXPAYER_BULK_DELETE",
             "SFE_LICENSE_CREATE",
@@ -863,7 +862,6 @@ public class TaxpayerOnboardingInitializer {
                 .invoiceType(InvoiceType.FV)
                 .duplicate(false)
                 .issueDateTime(LocalDateTime.now())
-                .operatorName("SYSTEM")
                 .taxpayer(taxpayer)
                 .pointOfSale(pos)
                 .customer(customer)

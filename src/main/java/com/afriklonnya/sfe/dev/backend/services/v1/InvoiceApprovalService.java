@@ -12,6 +12,7 @@ import com.afriklonnya.sfe.dev.backend.utils.IpUtils;
 import com.afriklonnya.sfe.dev.backend.utils.UserUtils;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,6 +46,24 @@ public class InvoiceApprovalService {
     private final NotificationV1Service notificationService;
     private final ElectronicJournalV1Service journalService;
     private final UserUtils userUtils;
+
+    /**
+     * Dérogation à la séparation des tâches (désactivée par défaut).
+     * Si {@code true}, le maker ou le checker d'une facture peut la certifier. Chaque certification
+     * faite dans ce cas est journalisée (événement DEROGATION_SEPARATION_TACHES).
+     */
+    @Value("${sfe.invoice.allow-self-certification:false}")
+    private boolean allowSelfCertification;
+
+    public boolean isSelfCertificationAllowed() {
+        return allowSelfCertification;
+    }
+
+    /** Vrai si le certifier est aussi le maker ou le checker de la facture. */
+    public boolean isSeparationDerogation(Invoice invoice, String certifier) {
+        return certifier != null
+                && (certifier.equals(invoice.getInitiatedBy()) || certifier.equals(invoice.getValidatedBy()));
+    }
 
     /** Statut effectif : les factures antérieures au circuit (null) sont considérées en attente de validation. */
     public static InvoiceApprovalStatus effectiveStatus(Invoice invoice) {
@@ -155,10 +174,10 @@ public class InvoiceApprovalService {
             throw new IllegalStateException("Exigence maker/checker/certifier : la facture "
                     + invoice.getInvoiceNumber() + " doit être validée par un checker avant certification.");
         }
-        if (certifier != null && certifier.equals(invoice.getInitiatedBy())) {
-            throw new IllegalStateException("Séparation des tâches : le certifier ne peut pas être le maker de la facture.");
-        }
-        if (certifier != null && certifier.equals(invoice.getValidatedBy())) {
+        if (isSeparationDerogation(invoice, certifier) && !allowSelfCertification) {
+            if (certifier.equals(invoice.getInitiatedBy())) {
+                throw new IllegalStateException("Séparation des tâches : le certifier ne peut pas être le maker de la facture.");
+            }
             throw new IllegalStateException("Séparation des tâches : le certifier ne peut pas être le checker de la facture.");
         }
     }

@@ -52,6 +52,12 @@ public class InvoiceCertifyAndDuplicateService {
 
                 // ─── Circuit maker / checker / certifier : contrôle AVANT tout appel MCF ───
                 approvalService.assertCertifiable(invoice, userId);
+                boolean separationDerogation = approvalService.isSeparationDerogation(invoice, userId);
+
+                // ─── Opérateur = personne qui certifie (émet la facture certifiée) ───
+                String certifierName = userUtils.getCurrentUserFullName();
+                invoice.setOperatorName(certifierName != null && !certifierName.isBlank()
+                        ? certifierName : userId);
 
                 // ─── Certification via flux MCF (8 étapes) ───
                 log.info("🚀 Démarrage certification de la facture {}", invoice.getInvoiceNumber());
@@ -111,6 +117,18 @@ public class InvoiceCertifyAndDuplicateService {
                         .additionalInfo("Certification MCF — Code SECeF : "
                                 + securityElements.getCodeSecef())
                         .build());
+
+                if (separationDerogation) {
+                        journalService.logEvent(ElectronicJournalDTO.EventContext.builder()
+                                .userId(userId != null ? userId : "system")
+                                .eventType("DEROGATION_SEPARATION_TACHES")
+                                .entityType("INVOICE")
+                                .entityId(invoice.getId())
+                                .invoiceNumber(invoice.getInvoiceNumber())
+                                .sourceIp(clientIp)
+                                .additionalInfo("Certification par le maker ou le checker (dérogation activée)")
+                                .build());
+                }
 
                 log.info("✅ Facture {} certifiée. Code SECeF : {} — IP : {}",
                         invoice.getInvoiceNumber(), securityElements.getCodeSecef(), clientIp);

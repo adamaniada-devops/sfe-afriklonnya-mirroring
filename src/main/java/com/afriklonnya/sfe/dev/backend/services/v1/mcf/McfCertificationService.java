@@ -252,7 +252,12 @@ public class McfCertificationService {
         // OPID — Identifiant de l'opérateur (16 chars max)
         sb.append(escapeSpecialChars("1123")).append(",");
         // OPN — Nom de l'opérateur (32 chars max)
-        sb.append(escapeSpecialChars("Operateur")).append(",");
+        String operatorName = inv.getOperatorName() != null && !inv.getOperatorName().isBlank()
+                ? inv.getOperatorName() : "Operateur";
+        if (operatorName.length() > 32) {
+            operatorName = operatorName.substring(0, 32);
+        }
+        sb.append(escapeSpecialChars(operatorName)).append(",");
         // IFU — IFU DU MCF (obligatoire)
         sb.append(escapeSpecialChars(mcfIfu)).append(",");
 
