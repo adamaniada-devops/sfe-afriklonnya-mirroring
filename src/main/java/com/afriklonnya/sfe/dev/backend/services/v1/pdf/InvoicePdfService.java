@@ -118,7 +118,7 @@ public class InvoicePdfService {
             String timbreFormatted = NumberFormat.getNumberInstance(Locale.FRENCH)
                     .format(data.getTimbreQuittance()) + " FCFA";
             timbreHtml = "<div style=\"text-align: right; font-size: 11px; margin-top: 5px; font-weight: bold;\">" +
-                    "Montant timbre quittance : " + timbreFormatted +
+                    "Montant timbre quittance en cas de règlement en espèce : " + timbreFormatted +
                     "</div>";
         }
 

@@ -40,7 +40,7 @@ public class ParameterTableService {
                     new Seed("LOCBIE", "Bien (local)", "[LOCBIE]", true),
                     new Seed("LOCSER", "Service (local)", "[LOCSER]", true),
                     new Seed("IMPBIE", "Bien (importation)", "[IMPBIE]", true),
-                    new Seed("IMPSER", "Service (importation)", "[IMPSER]", true)),
+                    new Seed("IMPSERV", "Service (importation)", "[IMPSER]", true)),
             AVOIR_NATURE, List.of(
                     new Seed("COR", "Correction", "Correction", true),
                     new Seed("RAN", "Annulation", "Annulation", true),

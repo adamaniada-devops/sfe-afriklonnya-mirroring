@@ -64,7 +64,7 @@ public class InventoryReportV1Service {
         long negatives = 0;
 
         for (Item item : itemRepository.findByTaxpayerId(taxpayerId)) {
-            if (item.getItemType() == ItemType.LOCSER || item.getItemType() == ItemType.IMPSER) {
+            if (item.getItemType() == ItemType.LOCSER || item.getItemType() == ItemType.IMPSERV) {
                 continue; // les services ne gèrent pas de stock
             }
             BigDecimal stockNow = item.getStockQuantity() != null ? item.getStockQuantity() : BigDecimal.ZERO;

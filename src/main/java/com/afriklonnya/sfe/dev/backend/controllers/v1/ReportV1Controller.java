@@ -57,6 +57,28 @@ public class ReportV1Controller {
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
+    @PostMapping("/m")
+    @Operation(summary = "Générer une clôture mensuelle (rapport M)")
+    @PreAuthorize("hasAuthority('SFE_REPORT_GENERATE')")
+    public ResponseEntity<ReportResponse> generateMonthlyReport() {
+        UUID taxpayerId = userUtils.getCurrentUserTaxpayerId();
+        if (taxpayerId == null) {
+            throw new IllegalStateException("Aucun contribuable associé à l'utilisateur connecté.");
+        }
+        return ResponseEntity.status(HttpStatus.CREATED).body(reportService.generateMonthlyReport(taxpayerId));
+    }
+
+    @PostMapping("/y")
+    @Operation(summary = "Générer une clôture annuelle (rapport Y)")
+    @PreAuthorize("hasAuthority('SFE_REPORT_GENERATE')")
+    public ResponseEntity<ReportResponse> generateYearlyReport() {
+        UUID taxpayerId = userUtils.getCurrentUserTaxpayerId();
+        if (taxpayerId == null) {
+            throw new IllegalStateException("Aucun contribuable associé à l'utilisateur connecté.");
+        }
+        return ResponseEntity.status(HttpStatus.CREATED).body(reportService.generateYearlyReport(taxpayerId));
+    }
+
     @PostMapping("/a")
     @Operation(summary = "Générer un rapport A (détail des articles)")
     @PreAuthorize("hasAuthority('SFE_REPORT_GENERATE')")

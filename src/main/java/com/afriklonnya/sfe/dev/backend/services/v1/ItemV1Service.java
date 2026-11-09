@@ -92,7 +92,7 @@ public class ItemV1Service {
         final UUID createdItemId = item.getId();
         final ItemType itemType = item.getItemType();
 
-        boolean isService = itemType == ItemType.LOCSER || itemType == ItemType.IMPSER;
+        boolean isService = itemType == ItemType.LOCSER || itemType == ItemType.IMPSERV;
 
         if (!isService && initialStock.compareTo(BigDecimal.ZERO) > 0) {
             stockMovementService.updateStock(
@@ -198,7 +198,7 @@ public class ItemV1Service {
 
         if (stockChanged) {
             boolean isService = existing.getItemType() == ItemType.LOCSER
-                    || existing.getItemType() == ItemType.IMPSER;
+                    || existing.getItemType() == ItemType.IMPSERV;
             if (isService) {
                 throw new UnsupportedOperationException(
                         "Impossible de définir un stock sur un service (" + existing.getItemType() + ").");

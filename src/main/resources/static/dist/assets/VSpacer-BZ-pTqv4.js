@@ -1,0 +1,1 @@
+import{y as e}from"./transitions-3Q77KiXe.js";var t=e(`v-spacer`,`div`,`VSpacer`);export{t};

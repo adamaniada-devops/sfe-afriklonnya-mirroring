@@ -48,7 +48,7 @@ public class InvoiceLineV1Service {
 
     /**
      * Vérifie si l'article est un bien physique (impacte le stock).
-     * Les services (LOCSER, IMPSER) n'affectent pas le stock.
+     * Les services (LOCSER, IMPSERV) n'affectent pas le stock.
      */
     private boolean isPhysicalGood(Item item) {
         if (item == null) return false;

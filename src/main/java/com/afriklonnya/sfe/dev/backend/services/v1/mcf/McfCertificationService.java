@@ -304,9 +304,9 @@ public class McfCertificationService {
         String desc = escapeSpecialChars(line.getItemCode() != null
                 ? line.getItemCode() : "");
 
-        // TYPE — LOCBIE, LOCSER, IMPBIE, IMPSER
+        // TYPE — LOCBIE, LOCSER, IMPBIE, IMPSER (trame annexe MCF v1.1 : IMPSER, même si le code SFE est IMPSERV)
         String type = line.getItemType() != null
-                ? line.getItemType().name() : "LOCBIE";
+                ? mcfItemTypeCode(line.getItemType()) : "LOCBIE";
 
         // TAX — Groupe de taxation (A-P)
         String tax = determineTaxGroup(line);
@@ -348,6 +348,15 @@ public class McfCertificationService {
         sb.append(pr).append("*").append(qte);
 
         return sb.toString();
+    }
+
+    /**
+     * Mappe un ItemType vers le code ITYPE de la trame MCF (annexe v1.1).
+     * Le code SFE IMPSERV correspond à IMPSER dans la trame.
+     */
+    private String mcfItemTypeCode(com.afriklonnya.sfe.dev.backend.enums.ItemType itemType) {
+        return itemType == com.afriklonnya.sfe.dev.backend.enums.ItemType.IMPSERV
+                ? "IMPSER" : itemType.name();
     }
 
     /**

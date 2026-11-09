@@ -150,6 +150,45 @@ public class ReportService {
         return toResponseDTO(report, content);
     }
 
+    // ===================== CLÔTURES MENSUELLE ET ANNUELLE =====================
+
+    /** Clôture mensuelle : période depuis la dernière clôture M (ou le 1er du mois courant). */
+    @Transactional
+    public ReportResponse generateMonthlyReport(UUID taxpayerId) {
+        LocalDateTime now = nowUtc();
+        return generateClosure(taxpayerId, ReportType.M, "M_SEQUENCE", "GENERATE_M_REPORT",
+                "Clôture mensuelle",
+                now.withDayOfMonth(1).withHour(0).withMinute(0).withSecond(0).withNano(0));
+    }
+
+    /** Clôture annuelle : période depuis la dernière clôture Y (ou le 1er janvier courant). */
+    @Transactional
+    public ReportResponse generateYearlyReport(UUID taxpayerId) {
+        LocalDateTime now = nowUtc();
+        return generateClosure(taxpayerId, ReportType.Y, "Y_SEQUENCE", "GENERATE_Y_REPORT",
+                "Clôture annuelle",
+                now.withDayOfYear(1).withHour(0).withMinute(0).withSecond(0).withNano(0));
+    }
+
+    private ReportResponse generateClosure(UUID taxpayerId, ReportType type, String sequenceKey,
+                                           String eventType, String label, LocalDateTime defaultStart) {
+        Taxpayer taxpayer = getTaxpayer(taxpayerId);
+        LocalDateTime end = nowUtc();
+        LocalDateTime start = reportRepository.findLastReportByType(taxpayerId, type)
+                .map(Report::getPeriodEnd)
+                .orElse(defaultStart);
+
+        List<Invoice> invoices = invoiceRepository
+                .findByTaxpayerIdAndIssueDateTimeBetweenAndDeletedFalse(taxpayerId, start, end);
+
+        ReportXZContent content = buildXZContent(invoices, taxpayer);
+        Integer sequence = getNextSequence(taxpayerId, sequenceKey);
+        Report report = saveReport(taxpayer, type, start, end, content, sequence, false);
+
+        journalize(eventType, report, label + " séquence " + sequence);
+        return toResponseDTO(report, content);
+    }
+
     // ===================== CONSULTATION =====================
 
     @Transactional(readOnly = true)

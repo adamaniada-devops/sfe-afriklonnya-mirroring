@@ -44,7 +44,7 @@ import java.util.stream.IntStream;
  *
  * <p><b>CORRECTIFS v4</b> :</p>
  * <ul>
- *   <li>10 factures seed (TEST_SEED-001 .. TEST_SEED-010)</li>
+ *   <li>10 factures seed</li>
  *   <li>Chaque facture utilise des articles DIFFÉRENTS (combinaisons variées)</li>
  *   <li>Templates déclaratifs (InvoiceSeed / LineSeed)</li>
  * </ul>
@@ -54,24 +54,31 @@ import java.util.stream.IntStream;
  *   <li><b>Self-injection Spring</b> : sans ce proxy, les appels internes
  *       {@code this.initializeXxx()} ne passent PAS par l'infrastructure AOP
  *       et la propagation {@link Propagation#REQUIRES_NEW} est silencieusement
- *       ignorée. Résultat : une exception dans une sous-étape marquait la
- *       transaction racine en rollback-only et TOUTES les étapes suivantes
- *       échouaient avec « Transaction marked as rollback-only ».</li>
- *   <li>Méthodes {@code protected} → {@code public} (Spring AOP n'instrumente
- *       pas les méthodes non-publiques par défaut).</li>
+ *       ignorée.</li>
+ *   <li>Méthodes {@code protected} → {@code public}.</li>
  *   <li>Plus de nom de profil hardcodé ({@code SUPER_ADMIN_AFRIK_LONNYA_SA}).</li>
- *   <li>{@code SEED_INVOICE_COUNT} dérivé de la taille de la liste (source unique
- *       de vérité).</li>
- *   <li>Rotation multi-PDV des factures seed + tri déterministe des articles
- *       par {@code itemCode}.</li>
+ *   <li>{@code SEED_INVOICE_COUNT} dérivé de la taille de la liste.</li>
+ *   <li>Rotation multi-PDV des factures seed + tri déterministe des articles.</li>
  *   <li>Suppression de {@code invoiceLineRepository} (jamais utilisé).</li>
  * </ul>
  *
  * <p><b>CORRECTIFS v6</b> :</p>
  * <ul>
  *   <li>Exclusion de certaines permissions sensibles du profil
- *       {@code SUPER_ADMIN_<TRADE_NAME>} : permissions, contribuables et licences.
- *       Ces opérations restent réservées au profil global SUPER_ADMIN_GLOBAL.</li>
+ *       {@code SUPER_ADMIN_<TRADE_NAME>} : permissions, contribuables et licences.</li>
+ * </ul>
+ *
+ * <p><b>CORRECTIFS v7</b> :</p>
+ * <ul>
+ *   <li><b>Articles représentatifs d'Afrik Lonnya SA</b> : solutions solaires
+ *       (panneaux, lampes, kits d'électrification), informatique (ordinateurs,
+ *       serveurs, licences SFE), réseaux &amp; télécoms (installation, étude
+ *       énergétique), maintenance. 8 articles au lieu de 5.</li>
+ *   <li><b>Numérotation des factures seed alignée sur {@code InvoiceV1Service}</b> :
+ *       format {@code {TYPE_CODE}-{ANNÉE}-{6 chiffres}} (ex. {@code FV-2026-900001}).
+ *       Plage dédiée {@code 900001+} pour éviter toute collision avec les
+ *       factures réelles (qui commencent à {@code 000001}).</li>
+ *   <li>Templates seed réadaptés aux 8 articles Afrik Lonnya.</li>
  * </ul>
  */
 @Component
@@ -100,8 +107,7 @@ public class TaxpayerOnboardingInitializer {
      *
      * <p>Sans ce proxy, un appel {@code this.initializeXxx()} contourne
      * l'infrastructure AOP et la propagation {@code REQUIRES_NEW} n'est
-     * JAMAIS appliquée. Voir {@code ElectronicJournalV1Service} pour le
-     * même pattern sur {@code @Async}.</p>
+     * JAMAIS appliquée.</p>
      */
     @Lazy
     @Autowired
@@ -116,16 +122,20 @@ public class TaxpayerOnboardingInitializer {
     private static final String FALLBACK_RCCM       = "BF OUA 2026 B 8888";
     private static final String SUPER_ADMIN_PREFIX  = "SUPER_ADMIN_";
     private static final String DEFAULT_CURRENCY    = "XOF";
-    private static final String SEED_INVOICE_PREFIX = "TEST_SEED";
+
+    /**
+     * Plage de séquence dédiée aux factures seed.
+     *
+     * <p>Les factures réelles commencent à {@code 000001} via
+     * {@code InvoiceV1Service.computeNextInvoiceNumber()}. Les seeds sont
+     * émises à partir de {@code 900001} pour rester identifiables et ne
+     * jamais entrer en collision avec la séquence métier.</p>
+     */
+    private static final int SEED_INVOICE_SEQUENCE_START = 900001;
 
     /**
      * Permissions qui ne doivent PAS être attribuées au profil
      * {@code SUPER_ADMIN_<TRADE_NAME>} d'un contribuable.
-     *
-     * <p>Ces opérations restent réservées au profil global
-     * {@code SUPER_ADMIN_GLOBAL} afin de préserver l'étanchéité
-     * multi-tenant (création/suppression de permissions, de contribuables
-     * et de licences).</p>
      */
     private static final Set<String> EXCLUDED_PERMISSIONS = Set.of(
             "SFE_PERMISSION_CREATE",
@@ -153,39 +163,52 @@ public class TaxpayerOnboardingInitializer {
      *
      * <p>Index articles (dans l'ordre de {@code itemCode} trié croissant) :</p>
      * <ul>
-     *   <li>0 = ART001 Ordinateur HP</li>
-     *   <li>1 = ART002 Imprimante Canon</li>
-     *   <li>2 = ART003 Ramette A4</li>
-     *   <li>3 = ART004 Prestation maintenance</li>
-     *   <li>4 = ART005 Logiciel de gestion</li>
+     *   <li>0 = ART001 Panneau solaire photovoltaïque 400W</li>
+     *   <li>1 = ART002 Lampe solaire LED éclairage public</li>
+     *   <li>2 = ART003 Kit d'électrification rurale</li>
+     *   <li>3 = ART004 Ordinateur portable professionnel</li>
+     *   <li>4 = ART005 Serveur Dell PowerEdge</li>
+     *   <li>5 = ART006 Licence logicielle SFE</li>
+     *   <li>6 = ART007 Prestation d'installation réseau</li>
+     *   <li>7 = ART008 Étude et audit énergétique</li>
      * </ul>
      *
      * <p>Index clients : 0=Comptant, 1=BIM SARL, 2=Moussa Diallo, 3=Aminata Sawadogo.</p>
      */
     private static final List<InvoiceSeed> SEED_INVOICE_TEMPLATES = List.of(
+            // 1. Vente d'un panneau solaire seul
             new InvoiceSeed(0, List.of(new LineSeed(0, BigDecimal.ONE))),
+            // 2. Vente de 2 lampes solaires
             new InvoiceSeed(1, List.of(new LineSeed(1, new BigDecimal("2")))),
+            // 3. 10 kits d'électrification rurale
             new InvoiceSeed(2, List.of(new LineSeed(2, new BigDecimal("10")))),
+            // 4. 4 ordinateurs portables
             new InvoiceSeed(3, List.of(new LineSeed(3, new BigDecimal("4")))),
+            // 5. 1 serveur Dell
             new InvoiceSeed(0, List.of(new LineSeed(4, BigDecimal.ONE))),
+            // 6. 2 licences SFE + 1 prestation d'installation réseau
             new InvoiceSeed(1, List.of(
-                    new LineSeed(0, new BigDecimal("2")),
-                    new LineSeed(1, BigDecimal.ONE))),
+                    new LineSeed(5, new BigDecimal("2")),
+                    new LineSeed(6, BigDecimal.ONE))),
+            // 7. 3 études énergétiques + 5 panneaux solaires
             new InvoiceSeed(2, List.of(
-                    new LineSeed(2, new BigDecimal("20")),
-                    new LineSeed(3, new BigDecimal("2")))),
+                    new LineSeed(7, new BigDecimal("3")),
+                    new LineSeed(0, new BigDecimal("5")))),
+            // 8. 1 ordinateur + 1 licence SFE
             new InvoiceSeed(3, List.of(
-                    new LineSeed(0, BigDecimal.ONE),
-                    new LineSeed(4, BigDecimal.ONE))),
+                    new LineSeed(3, BigDecimal.ONE),
+                    new LineSeed(5, BigDecimal.ONE))),
+            // 9. Mix solaire : 3 lampes + 4 kits + 2 installations réseau
             new InvoiceSeed(0, List.of(
                     new LineSeed(1, new BigDecimal("3")),
-                    new LineSeed(2, new BigDecimal("15")),
-                    new LineSeed(3, new BigDecimal("5")))),
+                    new LineSeed(2, new BigDecimal("4")),
+                    new LineSeed(6, new BigDecimal("2")))),
+            // 10. Mix complet IT + énergie
             new InvoiceSeed(1, List.of(
                     new LineSeed(0, BigDecimal.ONE),
-                    new LineSeed(1, BigDecimal.ONE),
-                    new LineSeed(2, new BigDecimal("5")),
-                    new LineSeed(4, BigDecimal.ONE)))
+                    new LineSeed(3, BigDecimal.ONE),
+                    new LineSeed(4, BigDecimal.ONE),
+                    new LineSeed(5, BigDecimal.ONE)))
     );
 
     /** Nombre de factures seed = taille de la liste (source unique de vérité). */
@@ -221,10 +244,6 @@ public class TaxpayerOnboardingInitializer {
 
     /**
      * Exécute une étape en isolant les erreurs.
-     *
-     * <p>Grâce à la self-injection et à {@code REQUIRES_NEW}, une exception dans
-     * une étape n'empoisonne pas la transaction racine : les étapes suivantes
-     * s'exécutent normalement.</p>
      */
     private void safeRun(String label, Runnable step) {
         try {
@@ -349,7 +368,6 @@ public class TaxpayerOnboardingInitializer {
 
     /**
      * Synchronise les permissions d'un profil existant avec les permissions autorisées.
-     * Les permissions exclues sont retirées si elles étaient présentes.
      */
     private void syncPermissions(Profile profile) {
         Set<Permission> expected = getAllowedPermissions();
@@ -370,13 +388,6 @@ public class TaxpayerOnboardingInitializer {
         }
     }
 
-    /**
-     * Récupère toutes les permissions sauf celles explicitement exclues.
-     *
-     * <p>Les permissions exclues concernent la gestion des permissions,
-     * des contribuables et des licences — opérations réservées au profil
-     * global {@code SUPER_ADMIN_GLOBAL}.</p>
-     */
     private Set<Permission> getAllowedPermissions() {
         return permissionRepository.findAll().stream()
                 .filter(permission -> !EXCLUDED_PERMISSIONS.contains(permission.getName()))
@@ -643,12 +654,21 @@ public class TaxpayerOnboardingInitializer {
     }
 
     // ══════════════════════════════════════════════════════════════
-    // 9. ARTICLES
+    // 9. ARTICLES — catalogue Afrik Lonnya SA
     // ══════════════════════════════════════════════════════════════
 
+    /**
+     * Initialise le catalogue d'articles représentatif des activités
+     * d'Afrik Lonnya SA :
+     * <ul>
+     *   <li><b>Solaire / Énergie</b> : panneaux, lampes, kits d'électrification rurale</li>
+     *   <li><b>Informatique</b> : ordinateurs portables, serveurs, licences SFE</li>
+     *   <li><b>Réseaux / Télécoms</b> : prestation d'installation, étude et audit</li>
+     * </ul>
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void initializeItems(UUID taxpayerId) {
-        log.info("9. Initialisation des articles...");
+        log.info("9. Initialisation du catalogue d'articles Afrik Lonnya...");
         Taxpayer taxpayer = fetchManagedTaxpayer(taxpayerId);
 
         TaxGroup defaultTaxGroup = taxGroupRepository.findByLabel("B").orElse(null);
@@ -658,16 +678,35 @@ public class TaxpayerOnboardingInitializer {
         }
 
         List<ItemData> items = List.of(
-                new ItemData("ART001", "Ordinateur portable HP", ItemType.LOCBIE, "pièce",
+                // ─── Énergie solaire ───
+                new ItemData("ART001", "Panneau solaire photovoltaïque 400W",
+                        ItemType.LOCBIE, "pièce",
+                        new BigDecimal("150000.00"), new BigDecimal("50"), "B"),
+                new ItemData("ART002", "Lampe solaire LED éclairage public",
+                        ItemType.LOCBIE, "pièce",
+                        new BigDecimal("45000.00"), new BigDecimal("200"), "B"),
+                new ItemData("ART003", "Kit d'électrification rurale solaire",
+                        ItemType.LOCBIE, "kit",
+                        new BigDecimal("2500000.00"), new BigDecimal("10"), "B"),
+
+                // ─── Informatique ───
+                new ItemData("ART004", "Ordinateur portable professionnel HP",
+                        ItemType.LOCBIE, "pièce",
                         new BigDecimal("450000.00"), new BigDecimal("15"), "B"),
-                new ItemData("ART002", "Imprimante laser Canon", ItemType.LOCBIE, "pièce",
-                        new BigDecimal("120000.00"), new BigDecimal("10"), "B"),
-                new ItemData("ART003", "Ramette papier A4", ItemType.LOCBIE, "ramette",
-                        new BigDecimal("3500.00"), new BigDecimal("200"), "B"),
-                new ItemData("ART004", "Prestation de maintenance", ItemType.LOCSER, "heure",
-                        new BigDecimal("25000.00"), new BigDecimal("0"), "B"),
-                new ItemData("ART005", "Logiciel de gestion", ItemType.IMPBIE, "licence",
-                        new BigDecimal("800000.00"), new BigDecimal("5"), "B")
+                new ItemData("ART005", "Serveur Dell PowerEdge R750",
+                        ItemType.LOCBIE, "pièce",
+                        new BigDecimal("3500000.00"), new BigDecimal("5"), "B"),
+                new ItemData("ART006", "Licence logicielle SFE Afrik Lonnya",
+                        ItemType.IMPBIE, "licence",
+                        new BigDecimal("800000.00"), new BigDecimal("100"), "B"),
+
+                // ─── Réseaux / Télécoms / Services ───
+                new ItemData("ART007", "Prestation d'installation réseau (fibre/VSAT)",
+                        ItemType.LOCSER, "heure",
+                        new BigDecimal("25000.00"), BigDecimal.ZERO, "B"),
+                new ItemData("ART008", "Étude et audit énergétique",
+                        ItemType.LOCSER, "forfait",
+                        new BigDecimal("1200000.00"), BigDecimal.ZERO, "B")
         );
 
         for (ItemData data : items) {
@@ -704,25 +743,39 @@ public class TaxpayerOnboardingInitializer {
         log.info("   → Article créé : {} - {} (stock: {})",
                 item.getItemCode(), item.getDesignation(), item.getStockQuantity());
 
-        StockMovement movement = StockMovement.builder()
-                .item(item)
-                .movementType(StockMovementType.ADJUST)
-                .quantity(data.stockQuantity())
-                .stockAfter(data.stockQuantity())
-                .reference("INIT")
-                .note("Stock initial")
-                .build();
-        stockMovementRepository.saveAndFlush(movement);
+        // Les services (LOCSER) ne génèrent pas de mouvement de stock
+        if (data.itemType() == ItemType.LOCBIE || data.itemType() == ItemType.IMPBIE) {
+            StockMovement movement = StockMovement.builder()
+                    .item(item)
+                    .movementType(StockMovementType.ADJUST)
+                    .quantity(data.stockQuantity())
+                    .stockAfter(data.stockQuantity())
+                    .reference("INIT")
+                    .note("Stock initial")
+                    .build();
+            stockMovementRepository.saveAndFlush(movement);
+        }
     }
 
     // ══════════════════════════════════════════════════════════════
     // 10. FACTURES DE TEST
     // ══════════════════════════════════════════════════════════════
 
+    /**
+     * Initialise les factures seed PENDING_SIGNATURE.
+     *
+     * <p><b>Format de numérotation</b> : identique à celui produit par
+     * {@code InvoiceV1Service.computeNextInvoiceNumber()} :
+     * {@code {TYPE_CODE}-{ANNÉE}-{6 chiffres}} — ex. {@code FV-2026-900001}.</p>
+     *
+     * <p>La plage {@code 900001+} est réservée aux seeds pour ne pas entrer
+     * en collision avec la séquence métier (qui démarre à {@code 000001}).</p>
+     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void initializeSeedInvoices(UUID taxpayerId) {
-        log.info("10. Initialisation de {} factures PENDING_SIGNATURE (contenu varié)...",
-                SEED_INVOICE_COUNT);
+        log.info("10. Initialisation de {} factures PENDING_SIGNATURE (format {}-{}-######)...",
+                SEED_INVOICE_COUNT, InvoiceType.FV.getCode(),
+                LocalDateTime.now().getYear());
         final Taxpayer taxpayer = fetchManagedTaxpayer(taxpayerId);
         final int currentYear = LocalDateTime.now().getYear();
 
@@ -733,7 +786,7 @@ public class TaxpayerOnboardingInitializer {
         final TaxGroup taxGroup = taxGroupRepository.findByLabel("B").orElse(null);
         final WithholdingTaxGroup psvbGroup = withholdingTaxGroupRepository.findByLabel("A").orElse(null);
 
-        // ⚠️ Tri déterministe par itemCode : indispensable pour que les indices 0..4
+        // ⚠️ Tri déterministe par itemCode : indispensable pour que les indices 0..7
         //    des templates pointent toujours vers le même article, quel que soit
         //    l'ordre retourné par le SGBD.
         final List<Item> items = itemRepository.findByTaxpayerId(taxpayer.getId())
@@ -741,18 +794,30 @@ public class TaxpayerOnboardingInitializer {
                 .sorted(Comparator.comparing(Item::getItemCode))
                 .toList();
 
+        final int requiredItemCount = SEED_INVOICE_TEMPLATES.stream()
+                .flatMap(seed -> seed.lines().stream())
+                .mapToInt(LineSeed::itemIndex)
+                .max()
+                .orElse(0) + 1;
+
         if (pointsOfSale.isEmpty() || customers.isEmpty() || taxGroup == null
-                || psvbGroup == null || items.size() < 5) {
-            log.warn("   ⚠️ Prérequis manquants (pos={}, clients={}, taxGroup={}, psvb={}, items={}), étape ignorée.",
+                || psvbGroup == null || items.size() < requiredItemCount) {
+            log.warn("   ⚠️ Prérequis manquants (pos={}, clients={}, taxGroup={}, psvb={}, items={}/{}) — étape ignorée.",
                     pointsOfSale.size(), customers.size(), taxGroup != null,
-                    psvbGroup != null, items.size());
+                    psvbGroup != null, items.size(), requiredItemCount);
             return;
         }
 
         // ─── Parcours des templates ───
         for (int i = 0; i < SEED_INVOICE_TEMPLATES.size(); i++) {
             final InvoiceSeed seed = SEED_INVOICE_TEMPLATES.get(i);
-            final String invoiceNumber = String.format("%s-%03d", SEED_INVOICE_PREFIX, i + 1);
+
+            // Numérotation alignée sur InvoiceV1Service : {CODE}-{YEAR}-{6 chiffres}
+            // avec plage dédiée seeds à partir de 900001.
+            final String invoiceNumber = String.format("%s-%d-%06d",
+                    InvoiceType.FV.getCode(),
+                    currentYear,
+                    SEED_INVOICE_SEQUENCE_START + i);
 
             if (invoiceRepository.existsByInvoiceNumberAndYear(invoiceNumber, currentYear)) {
                 log.debug("   → Facture '{}' ({}) existe déjà.", invoiceNumber, currentYear);

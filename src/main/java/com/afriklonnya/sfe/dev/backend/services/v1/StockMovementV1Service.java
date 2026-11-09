@@ -60,7 +60,7 @@ public class StockMovementV1Service {
                 .orElseThrow(() -> new EntityNotFoundException(ITEM_NOT_FOUND + itemId));
 
         // 2. Vérification : seuls les biens physiques impactent le stock
-        if (item.getItemType() == ItemType.LOCSER || item.getItemType() == ItemType.IMPSER) {
+        if (item.getItemType() == ItemType.LOCSER || item.getItemType() == ItemType.IMPSERV) {
             log.warn("Tentative de modification de stock sur un service (ItemType: {}). Ignoré.", item.getItemType());
             // Retourne un mouvement factice (non enregistré) car on ne fait rien
             throw new UnsupportedOperationException("Les services ne gèrent pas de stock.");

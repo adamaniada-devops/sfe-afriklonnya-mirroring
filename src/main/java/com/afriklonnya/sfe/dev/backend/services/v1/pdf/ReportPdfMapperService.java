@@ -166,6 +166,8 @@ public class ReportPdfMapperService {
             case "X_PERIODIC"  -> "RAPPORT X PÉRIODIQUE";
             case "Z"           -> "RAPPORT Z (CLÔTURE JOURNALIÈRE)"
                                   + (seq != null ? " N° " + seq : "");
+            case "M"           -> "CLÔTURE MENSUELLE" + (seq != null ? " N° " + seq : "");
+            case "Y"           -> "CLÔTURE ANNUELLE" + (seq != null ? " N° " + seq : "");
             case "A"           -> "RAPPORT A (DÉTAIL DES ARTICLES)"
                                   + (seq != null ? " N° " + seq : "");
             default            -> "RAPPORT " + type;
