@@ -1,6 +1,7 @@
 package com.afriklonnya.sfe.dev.backend.configs.initializers;
 
 import com.afriklonnya.sfe.dev.backend.entities.*;
+import com.afriklonnya.sfe.dev.backend.enums.AvoirNature;
 import com.afriklonnya.sfe.dev.backend.enums.CounterType;
 import com.afriklonnya.sfe.dev.backend.enums.CustomerType;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceStatus;
@@ -212,6 +213,34 @@ public class TaxpayerOnboardingInitializer {
 
     /** Nombre de factures seed = taille de la liste (source unique de vérité). */
     private static final int SEED_INVOICE_COUNT = SEED_INVOICE_TEMPLATES.size();
+
+    /**
+     * Modèles des factures seed des autres types (FT, EV, ET, FA, EA).
+     *
+     * <p>Clients : cf. index ci-dessus. Pour un avoir, {@code referenceType} et
+     * {@code referenceSeq} désignent la facture d'origine (FA → FV, EA → EV) ;
+     * un avoir RRR n'a pas de facture d'origine ({@code "RRR"}).</p>
+     */
+    private static final List<TypedInvoiceSeed> SEED_TYPED_INVOICE_TEMPLATES = List.of(
+            // FT — facture d'acompte (BIM SARL)
+            new TypedInvoiceSeed(InvoiceType.FT, 1,
+                    List.of(new LineSeed(2, new BigDecimal("3"))), null, null, -1),
+            // EV — vente à l'exportation (Sawadogo Import-Export)
+            new TypedInvoiceSeed(InvoiceType.EV, 3,
+                    List.of(new LineSeed(3, new BigDecimal("2")), new LineSeed(4, BigDecimal.ONE)), null, null, -1),
+            // ET — acompte à l'exportation
+            new TypedInvoiceSeed(InvoiceType.ET, 3,
+                    List.of(new LineSeed(4, BigDecimal.ONE)), null, null, -1),
+            // FA — avoir de correction sur la FV seed n°2 (2 lampes)
+            new TypedInvoiceSeed(InvoiceType.FA, 1,
+                    List.of(new LineSeed(1, BigDecimal.ONE)), AvoirNature.COR, InvoiceType.FV, 1),
+            // FA — avoir RRR (remise, ristourne, rabais) sans facture d'origine
+            new TypedInvoiceSeed(InvoiceType.FA, 0,
+                    List.of(new LineSeed(7, BigDecimal.ONE)), AvoirNature.RRR, null, -1),
+            // EA — avoir de correction sur l'EV seed n°0
+            new TypedInvoiceSeed(InvoiceType.EA, 3,
+                    List.of(new LineSeed(3, BigDecimal.ONE)), AvoirNature.COR, InvoiceType.EV, 0)
+    );
 
     // ══════════════════════════════════════════════════════════════
     // Point d'entrée
@@ -772,8 +801,8 @@ public class TaxpayerOnboardingInitializer {
      */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void initializeSeedInvoices(UUID taxpayerId) {
-        log.info("10. Initialisation de {} factures PENDING_SIGNATURE (format {}-{}-######)...",
-                SEED_INVOICE_COUNT, InvoiceType.FV.getCode(),
+        log.info("10. Initialisation de {} factures PENDING_SIGNATURE (FV + FT/EV/ET/FA/EA, format {}-{}-######)...",
+                SEED_INVOICE_COUNT + SEED_TYPED_INVOICE_TEMPLATES.size(), InvoiceType.FV.getCode(),
                 LocalDateTime.now().getYear());
         final Taxpayer taxpayer = fetchManagedTaxpayer(taxpayerId);
         final int currentYear = LocalDateTime.now().getYear();
@@ -830,7 +859,8 @@ public class TaxpayerOnboardingInitializer {
 
                 final Invoice saved = buildAndSaveSeedInvoice(
                         taxpayer, pos, customer, taxGroup, psvbGroup,
-                        items, seed.lines(), invoiceNumber, currentYear);
+                        items, seed.lines(), invoiceNumber, currentYear,
+                        InvoiceType.FV, null, null);
 
                 log.info("   → Facture '{}' créée ({}, {} ligne(s), client='{}', PDV='{}') - HT: {} / TVA: {} / TTC: {}",
                         saved.getInvoiceNumber(), saved.getStatus(), saved.getLines().size(),
@@ -840,6 +870,66 @@ public class TaxpayerOnboardingInitializer {
                 log.warn("   ⚠️ Échec création facture '{}' : {}", invoiceNumber, e.getMessage(), e);
             }
         }
+
+        createTypedSeedInvoices(taxpayer, pointsOfSale, customers, taxGroup, psvbGroup, items, currentYear);
+    }
+
+    /**
+     * Initialise les factures seed FT, EV, ET, FA et EA.
+     *
+     * <p>Chaque type a sa propre séquence ({@code 900001+}). Les avoirs référencent
+     * la facture seed d'origine : elle doit donc exister, sinon la référence reste
+     * sans effet et un log d'avertissement est émis.</p>
+     */
+    private void createTypedSeedInvoices(Taxpayer taxpayer,
+                                         List<PointOfSale> pointsOfSale,
+                                         List<Customer> customers,
+                                         TaxGroup taxGroup,
+                                         WithholdingTaxGroup psvbGroup,
+                                         List<Item> items,
+                                         int currentYear) {
+        final Map<InvoiceType, Integer> nextSeqByType = new EnumMap<>(InvoiceType.class);
+
+        for (int i = 0; i < SEED_TYPED_INVOICE_TEMPLATES.size(); i++) {
+            final TypedInvoiceSeed seed = SEED_TYPED_INVOICE_TEMPLATES.get(i);
+            final int seq = nextSeqByType.merge(seed.type(), 1, Integer::sum) - 1;
+            final String invoiceNumber = buildSeedInvoiceNumber(seed.type(), seq, currentYear);
+
+            if (invoiceRepository.existsByInvoiceNumberAndYear(invoiceNumber, currentYear)) {
+                log.debug("   → Facture '{}' ({}) existe déjà.", invoiceNumber, currentYear);
+                continue;
+            }
+
+            try {
+                final Customer customer = customers.get(seed.customerIndex() % customers.size());
+                final PointOfSale pos = pointsOfSale.get(i % pointsOfSale.size());
+
+                final String originalInvoiceNumber;
+                if (seed.avoirNature() == AvoirNature.RRR) {
+                    originalInvoiceNumber = "RRR";
+                } else if (seed.referenceType() != null) {
+                    originalInvoiceNumber = buildSeedInvoiceNumber(seed.referenceType(), seed.referenceSeq(), currentYear);
+                } else {
+                    originalInvoiceNumber = null;
+                }
+
+                final Invoice saved = buildAndSaveSeedInvoice(
+                        taxpayer, pos, customer, taxGroup, psvbGroup,
+                        items, seed.lines(), invoiceNumber, currentYear,
+                        seed.type(), seed.avoirNature(), originalInvoiceNumber);
+
+                log.info("   → Facture '{}' créée ({}, {} ligne(s), client='{}', PDV='{}') - HT: {} / TVA: {} / TTC: {}",
+                        saved.getInvoiceNumber(), saved.getStatus(), saved.getLines().size(),
+                        customer.getName(), pos.getPosCode(),
+                        saved.getTotalHT(), saved.getTotalVAT(), saved.getTotalTTC());
+            } catch (Exception e) {
+                log.warn("   ⚠️ Échec création facture '{}' : {}", invoiceNumber, e.getMessage(), e);
+            }
+        }
+    }
+
+    private static String buildSeedInvoiceNumber(InvoiceType type, int seq, int year) {
+        return String.format("%s-%d-%06d", type.getCode(), year, SEED_INVOICE_SEQUENCE_START + seq);
     }
 
     /**
@@ -854,12 +944,17 @@ public class TaxpayerOnboardingInitializer {
                                             List<Item> items,
                                             List<LineSeed> lineSeeds,
                                             String invoiceNumber,
-                                            int year) {
+                                            int year,
+                                            InvoiceType invoiceType,
+                                            AvoirNature avoirNature,
+                                            String originalInvoiceNumber) {
 
         final Invoice invoice = Invoice.builder()
                 .invoiceNumber(invoiceNumber)
                 .year(year)
-                .invoiceType(InvoiceType.FV)
+                .invoiceType(invoiceType)
+                .avoirNature(avoirNature)
+                .originalInvoiceNumber(originalInvoiceNumber)
                 .duplicate(false)
                 .issueDateTime(LocalDateTime.now())
                 .taxpayer(taxpayer)
@@ -949,4 +1044,8 @@ public class TaxpayerOnboardingInitializer {
 
     /** Décrit une facture seed : client ciblé + liste de lignes. */
     private record InvoiceSeed(int customerIndex, List<LineSeed> lines) {}
+
+    /** Facture seed d'un type autre que FV ; {@code referenceType/referenceSeq} = facture d'origine d'un avoir. */
+    private record TypedInvoiceSeed(InvoiceType type, int customerIndex, List<LineSeed> lines,
+                                    AvoirNature avoirNature, InvoiceType referenceType, int referenceSeq) {}
 }
