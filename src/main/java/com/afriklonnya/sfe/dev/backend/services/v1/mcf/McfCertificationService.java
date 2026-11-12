@@ -1,8 +1,10 @@
 package com.afriklonnya.sfe.dev.backend.services.v1.mcf;
 
 import com.afriklonnya.sfe.dev.backend.entities.*;
+import com.afriklonnya.sfe.dev.backend.entities.embeddables.SecurityElements;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceType;
 import com.afriklonnya.sfe.dev.backend.enums.PriceMode;
+import com.afriklonnya.sfe.dev.backend.repositories.InvoiceRepository;
 import com.afriklonnya.sfe.dev.backend.services.v1.McfCommunicationV1Service;
 import com.afriklonnya.sfe.dev.backend.services.v1.mcf.McfFrame.ParsedResponse;
 import lombok.RequiredArgsConstructor;
@@ -34,6 +36,7 @@ import java.time.format.DateTimeFormatter;
 public class McfCertificationService {
 
     private final McfCommunicationV1Service mcf;
+    private final InvoiceRepository invoiceRepository;
 
     /**
      * Résultat complet d'une certification.
@@ -54,7 +57,15 @@ public class McfCertificationService {
     // MÉTHODE PRINCIPALE
     // ═══════════════════════════════════════════════════════════════════════
 
+    /**
+     * Certifie une facture. Toute la séquence est exécutée sous le verrou du bus MCF
+     * pour éviter qu'un C1h de supervision ne ferme la facture ouverte entre deux commandes.
+     */
     public CertificationResult certify(Invoice invoice) throws Exception {
+        return mcf.withBusLock(() -> certifyLocked(invoice));
+    }
+
+    private CertificationResult certifyLocked(Invoice invoice) throws Exception {
 
         // ─── [1/8] C1h — État du MCF + récupération IFU/MID ───
         log.info("═══════ [1/8] C1h — Vérification de l'état du MCF ═══════");
@@ -239,6 +250,34 @@ public class McfCertificationService {
     }
 
     /**
+     * Résout la référence RN d'un avoir au format NIM-ACNT-CT (spec C0h, Annexe Protocoles v1.1) :
+     * NIM-ACNT de la machine qui a certifié la facture d'origine, suivi de son compteur total TC.
+     *
+     * @throws IllegalStateException si la facture d'origine est introuvable ou non certifiée
+     */
+    private String resolveAvoirReference(Invoice inv) {
+        String original = inv.getOriginalInvoiceNumber();
+        if (original == null || original.isBlank() || "RRR".equals(original)) {
+            return "RRR";
+        }
+        Invoice ref = invoiceRepository.findByInvoiceNumberAndYear(original, inv.getYear())
+                .orElseThrow(() -> new IllegalStateException(
+                        "Facture d'origine introuvable : " + original));
+        SecurityElements sec = ref.getSecurityElements();
+        if (sec == null || sec.getIdentifiantMachine() == null || sec.getCompteurs() == null) {
+            throw new IllegalStateException(
+                    "Facture d'origine non certifiée : " + original);
+        }
+        // compteurs = "FC/TC TYPE" (ex. "1/18 EV") → TC = 18
+        String[] parts = sec.getCompteurs().split("[/ ]");
+        if (parts.length < 2) {
+            throw new IllegalStateException(
+                    "Compteurs de la facture d'origine illisibles : " + original);
+        }
+        return sec.getIdentifiantMachine() + "-" + parts[1];
+    }
+
+    /**
      * Construit le payload C0h — Début de facture.
      *
      * Format VENTE (FV, FT, EV, ET) : OPID,OPN,IFU,VT,PMODE,ISF,FN
@@ -270,10 +309,8 @@ public class McfCertificationService {
             // RR — Nature de facture d'avoir (COR, RAN, RAM, RRR)
             String rr = inv.getAvoirNature() != null ? inv.getAvoirNature().name() : "COR";
             sb.append(rr).append(",");
-            // RN — Numéro de référence (obligatoire pour avoir)
-            String rn = inv.getOriginalInvoiceNumber() != null
-                    ? inv.getOriginalInvoiceNumber() : "RRR";
-            sb.append(escapeSpecialChars(rn)).append(",");
+            // RN — Référence de la facture de vente : NIM-ACNT-CT (cf. spec C0h), ou RRR
+            sb.append(escapeSpecialChars(resolveAvoirReference(inv))).append(",");
         } else {
             // VT — Type de facture de vente
             sb.append(inv.getInvoiceType().getCode()).append(",");

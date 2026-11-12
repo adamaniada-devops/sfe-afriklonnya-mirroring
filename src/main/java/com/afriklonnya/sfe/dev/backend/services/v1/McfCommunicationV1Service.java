@@ -46,6 +46,17 @@ public class McfCommunicationV1Service {
      */
     private final Object busLock = new Object();
 
+    /**
+     * Exécute une séquence de commandes (ex. certification C0h → 38h) sans qu'aucune
+     * autre commande, notamment un C1h de supervision, ne s'intercale sur le bus.
+     * Le verrou étant réentrant, les {@code sendCommand} internes restent valides.
+     */
+    public <T> T withBusLock(java.util.concurrent.Callable<T> sequence) throws Exception {
+        synchronized (busLock) {
+            return sequence.call();
+        }
+    }
+
     /** Flag d'invalidation — évite le flood de logs et les races listener/appelant. */
     private final AtomicBoolean portInvalidated = new AtomicBoolean(false);
 
