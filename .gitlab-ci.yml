@@ -140,32 +140,38 @@ download-external-packages:
         (cd external-artifacts && sha256sum --check "$file_name.sha256")
       }
 
-      if [ "$CI_PIPELINE_SOURCE" = "trigger" ]; then
-        echo "🔔 Pipeline trigger détecté : téléchargement de tous les paquets..."
-        download_pkg "sfe-afriklonnya-windows" "sfe-backend-windows.msi"
-        download_pkg "sfe-afriklonnya-windows" "sfe-backend-windows.msi.sha256"
-        download_pkg "sfe-afriklonnya-macos-dmg" "sfe-backend-macos.dmg"
-        download_pkg "sfe-afriklonnya-macos-dmg" "sfe-backend-macos.dmg.sha256"
-        download_pkg "sfe-afriklonnya-macos-pkg" "sfe-backend-macos.pkg"
-        download_pkg "sfe-afriklonnya-macos-pkg" "sfe-backend-macos.pkg.sha256"
-        download_pkg "sfe-afriklonnya-linux-deb" "sfe-backend.deb"
-        download_pkg "sfe-afriklonnya-linux-deb" "sfe-backend.deb.sha256"
-        download_pkg "sfe-afriklonnya-linux-rpm" "sfe-backend.rpm"
-        download_pkg "sfe-afriklonnya-linux-rpm" "sfe-backend.rpm.sha256"
-        verify_pkg "sfe-backend-windows.msi"
-        verify_pkg "sfe-backend-macos.dmg"
-        verify_pkg "sfe-backend-macos.pkg"
-        verify_pkg "sfe-backend.deb"
-        verify_pkg "sfe-backend.rpm"
-      else
-        echo "🔁 Pipeline push détecté : téléchargement uniquement des paquets Linux..."
-        download_pkg "sfe-afriklonnya-linux-deb" "sfe-backend.deb"
-        download_pkg "sfe-afriklonnya-linux-deb" "sfe-backend.deb.sha256"
-        download_pkg "sfe-afriklonnya-linux-rpm" "sfe-backend.rpm"
-        download_pkg "sfe-afriklonnya-linux-rpm" "sfe-backend.rpm.sha256"
-        verify_pkg "sfe-backend.deb"
-        verify_pkg "sfe-backend.rpm"
-      fi
+      echo "📦 Téléchargement de tous les paquets (Windows, macOS, Linux)..."
+      download_pkg "sfe-afriklonnya-windows" "sfe-backend-windows.msi"
+      download_pkg "sfe-afriklonnya-windows" "sfe-backend-windows.msi.sha256"
+      download_pkg "sfe-afriklonnya-macos-dmg" "sfe-backend-macos.dmg"
+      download_pkg "sfe-afriklonnya-macos-dmg" "sfe-backend-macos.dmg.sha256"
+      download_pkg "sfe-afriklonnya-macos-pkg" "sfe-backend-macos.pkg"
+      download_pkg "sfe-afriklonnya-macos-pkg" "sfe-backend-macos.pkg.sha256"
+      download_pkg "sfe-afriklonnya-linux-deb" "sfe-backend.deb"
+      download_pkg "sfe-afriklonnya-linux-deb" "sfe-backend.deb.sha256"
+      download_pkg "sfe-afriklonnya-linux-rpm" "sfe-backend.rpm"
+      download_pkg "sfe-afriklonnya-linux-rpm" "sfe-backend.rpm.sha256"
+      verify_pkg "sfe-backend-windows.msi"
+      verify_pkg "sfe-backend-macos.dmg"
+      verify_pkg "sfe-backend-macos.pkg"
+      verify_pkg "sfe-backend.deb"
+      verify_pkg "sfe-backend.rpm"
+
+      # Renommage local après vérification SHA-256 (les noms du registre restent inchangés)
+      rename_pkg() {
+        local old_name=$1
+        local new_name=$2
+        mv "external-artifacts/$old_name" "external-artifacts/$new_name"
+        if [ -f "external-artifacts/$old_name.sha256" ]; then
+          mv "external-artifacts/$old_name.sha256" "external-artifacts/$new_name.sha256"
+        fi
+      }
+
+      rename_pkg "sfe-backend-windows.msi" "sfe-afriklonnya-windows.v${APP_VERSION}.msi"
+      rename_pkg "sfe-backend-macos.dmg" "sfe-afriklonnya-macos-dmg.v${APP_VERSION}.dmg"
+      rename_pkg "sfe-backend-macos.pkg" "sfe-afriklonnya-macos-pkg.v${APP_VERSION}.pkg"
+      rename_pkg "sfe-backend.deb" "sfe-afriklonnya-linux-deb.v${APP_VERSION}.deb"
+      rename_pkg "sfe-backend.rpm" "sfe-afriklonnya-linux-rpm.v${APP_VERSION}.rpm"
   artifacts:
     paths:
       - external-artifacts/

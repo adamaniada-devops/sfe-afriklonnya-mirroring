@@ -22,9 +22,6 @@ import java.util.stream.IntStream;
 /**
  * Factures de démonstration (seed) du contribuable Afrik Lonnya SA.
  *
- * <p>Initialisation <b>optionnelle</b> : appelée par {@link CustomDataInitializer}
- * uniquement si {@code sfe.seed.invoices.enabled=true}. Désactivée par défaut.</p>
- *
  * <p>Crée des factures au statut {@code PENDING_SIGNATURE} (FV, FT, EV, ET, FA, EA)
  * numérotées dans la plage {@code 900001+}, distincte de la séquence métier.
  * Ces factures ne sont pas des preuves de test FEC 06.</p>
