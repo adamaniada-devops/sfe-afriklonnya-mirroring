@@ -8,13 +8,16 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import com.afriklonnya.sfe.dev.backend.dtos.TaxpayerDTO.*;
 import com.afriklonnya.sfe.dev.backend.entities.Taxpayer;
 import com.afriklonnya.sfe.dev.backend.services.v1.TaxpayerV1Service;
+import com.afriklonnya.sfe.dev.backend.services.v1.TaxpayerLogoService;
 import com.afriklonnya.sfe.dev.backend.specifications.TaxpayerSpecification;
 import com.afriklonnya.sfe.dev.backend.utils.CustomPageableUtils;
 import com.afriklonnya.sfe.dev.backend.utils.UserUtils;
@@ -30,6 +33,7 @@ import java.util.UUID;
 public class TaxpayerV1Controller {
 
     private final TaxpayerV1Service taxpayerService;
+    private final TaxpayerLogoService taxpayerLogoService;
     private final UserUtils userUtils;
 
     @PostMapping
@@ -86,6 +90,33 @@ public class TaxpayerV1Controller {
     public ResponseEntity<TaxpayerResponseDTO> updateTaxpayer(@Valid @RequestBody TaxpayerUpdateDTO updateDTO) {
         TaxpayerResponseDTO response = taxpayerService.updateTaxpayer(updateDTO);
         return ResponseEntity.ok(response);
+    }
+
+    @PutMapping(value = "/{id}/logo", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Téléverser le logo PNG/JPEG d'un contribuable")
+    @PreAuthorize("hasAuthority('SFE_TAXPAYER_UPDATE')")
+    public ResponseEntity<Void> uploadTaxpayerLogo(@PathVariable UUID id, @RequestPart("file") MultipartFile file)
+            throws java.io.IOException {
+        taxpayerLogoService.upload(id, file);
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping(value = "/{id}/logo", produces = MediaType.IMAGE_PNG_VALUE)
+    @Operation(summary = "Récupérer le logo d'un contribuable")
+    @PreAuthorize("hasAuthority('SFE_TAXPAYER_VIEW')")
+    public ResponseEntity<byte[]> getTaxpayerLogo(@PathVariable UUID id) {
+        return ResponseEntity.ok()
+                .contentType(MediaType.IMAGE_PNG)
+                .cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(taxpayerLogoService.getImage(id));
+    }
+
+    @DeleteMapping("/{id}/logo")
+    @Operation(summary = "Supprimer le logo d'un contribuable")
+    @PreAuthorize("hasAuthority('SFE_TAXPAYER_UPDATE')")
+    public ResponseEntity<Void> deleteTaxpayerLogo(@PathVariable UUID id) {
+        taxpayerLogoService.delete(id);
+        return ResponseEntity.noContent().build();
     }
 
     @DeleteMapping("/{id}")

@@ -2,6 +2,10 @@
 
 Ce document détaille les étapes et les points essentiels à vérifier **après la génération des installateurs natifs** (Windows MSI, macOS DMG/PKG, Linux DEB/RPM) pour que l'application Spring Boot fonctionne correctement sur les machines cibles.
 
+Le frontend Vue de production est embarqué dans les ressources statiques du backend. Une fois installé et démarré, le serveur Spring Boot fournit l'interface et les API sur son port HTTP ; l'utilisateur accède à l'interface avec un navigateur sur le poste, sans installer Node.js ni ouvrir un site hébergé.
+
+Les paramètres du contribuable permettent de choisir séparément le modèle PDF des factures et celui des rapports (`Standard`, `Compact` ou `Moderne`), de définir une couleur de marque et un pied de page optionnel. Les aperçus fictifs utilisent les mêmes moteurs de rendu que les PDF finaux. Les PDF étant générés à la demande, le modèle sélectionné s'applique aussi lorsqu'un ancien document est téléchargé de nouveau.
+
 ---
 
 ## Table des matières
@@ -172,7 +176,7 @@ Un MSI généré sans certificat de signature de code est non signé. Windows pe
 Pour produire un MSI dont l'éditeur est authentifié, configurez les secrets GitHub Actions `WINDOWS_SIGNING_CERTIFICATE_BASE64` (fichier PFX encodé en Base64) et `WINDOWS_SIGNING_CERTIFICATE_PASSWORD` (mot de passe du PFX). Le certificat doit être valide, contenir sa clé privée et être approuvé par les ordinateurs cibles. Sans ces secrets, le pipeline publie un MSI non signé et émet un avertissement dans ses logs. Un certificat auto-signé n'est pas approuvé par défaut par les autres ordinateurs.
 
 #### Démarrage de l'application
-Le MSI installe un backend Spring Boot, il ne s'agit pas d'une application graphique. Le raccourci démarre le serveur et une fenêtre console reste visible pour afficher les logs et les erreurs. Configurez d'abord le fichier `.env` et assurez-vous que PostgreSQL et Redis sont accessibles ; sans cette configuration, l'application peut s'arrêter au démarrage. Consultez les logs de la console pour identifier l'erreur.
+Le MSI installe l'application Spring Boot avec le frontend Vue embarqué ; ce n'est pas une fenêtre graphique autonome. Le raccourci démarre le serveur et une fenêtre console reste visible pour afficher les logs et les erreurs. Après démarrage, ouvrez dans un navigateur `http://localhost:<SERVER_PORT>` (8099 si le port par défaut est conservé). Configurez d'abord le fichier `.env` et assurez-vous que PostgreSQL et Redis sont accessibles ; sans cette configuration, l'application peut s'arrêter au démarrage. Consultez les logs de la console pour identifier l'erreur.
 
 #### Prérequis
 - Windows 10 ou 11 (64 bits).
@@ -283,7 +287,7 @@ launchctl setenv DB_URL "jdbc:postgresql://localhost:5432/afriklonnya_sfe_db"
 ```
 
 #### Lancement
-Le DMG/PKG contient un backend sans interface graphique. Pour voir les logs, placez-vous dans le dossier contenant le `.env` et lancez le binaire depuis Terminal :
+Le DMG/PKG contient le serveur Spring Boot et le frontend Vue embarqué, pas une fenêtre graphique autonome. Après démarrage, ouvrez l'interface dans un navigateur à `http://localhost:<SERVER_PORT>` (8099 si le port par défaut est conservé). Pour voir les logs, placez-vous dans le dossier contenant le `.env` et lancez le binaire depuis Terminal :
 
 ```bash
 cd /chemin/vers/le/dossier-de-configuration

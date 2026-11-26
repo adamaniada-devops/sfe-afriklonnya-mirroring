@@ -5,11 +5,13 @@ import com.afriklonnya.sfe.dev.backend.dtos.pdf.InvoiceDataDTO.*;
 import com.afriklonnya.sfe.dev.backend.entities.*;
 import com.afriklonnya.sfe.dev.backend.entities.embeddables.SecurityElements;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceType;
+import com.afriklonnya.sfe.dev.backend.enums.PdfTemplate;
 import com.afriklonnya.sfe.dev.backend.repositories.InvoiceRepository;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.afriklonnya.sfe.dev.backend.services.v1.TaxpayerLogoService;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -26,6 +28,7 @@ public class InvoicePdfMapperService {
 
         private final InvoiceRepository invoiceRepository;
         private final com.afriklonnya.sfe.dev.backend.services.InvoiceCalculationService invoiceCalculationService;
+        private final TaxpayerLogoService taxpayerLogoService;
 
         @Transactional(readOnly = true)
         public InvoiceDataDTO buildInvoiceData(UUID invoiceId) {
@@ -38,6 +41,9 @@ public class InvoicePdfMapperService {
                 // --- 1. Entreprise ---
                 CompanyInfo company = CompanyInfo.builder()
                         .name(taxpayer.getTradeName())
+                        .brandColor(taxpayer.getPdfBrandColor())
+                        .pdfFooter(taxpayer.getPdfFooter())
+                        .logoDataUri(taxpayerLogoService.getDataUri(taxpayer.getId()))
                         .pointVente(pos != null ? pos.getName() : "Non spécifié")
                         .ifu(taxpayer.getIfu())
                         .adresse(taxpayer.getAddress() != null ? taxpayer.getAddress() : "")
@@ -149,6 +155,8 @@ public class InvoicePdfMapperService {
 
                 // --- Construction du DTO complet ---
                 return InvoiceDataDTO.builder()
+                        .template(taxpayer.getInvoicePdfTemplate() != null
+                                ? taxpayer.getInvoicePdfTemplate() : PdfTemplate.STANDARD)
                         .totalAmountInWords(invoice.getTotalAmountInWords())
                         .serviceImpots(taxpayer.getTaxOffice() != null && !taxpayer.getTaxOffice().isBlank()
                                 ? taxpayer.getTaxOffice() : "non renseigné")

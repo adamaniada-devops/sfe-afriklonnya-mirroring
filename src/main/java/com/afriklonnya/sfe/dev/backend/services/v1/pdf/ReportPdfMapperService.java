@@ -14,6 +14,7 @@ import com.afriklonnya.sfe.dev.backend.dtos.ReportDTO.ReportXZContent;
 import com.afriklonnya.sfe.dev.backend.dtos.pdf.ReportDataDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.pdf.ReportDataDTO.*;
 import com.afriklonnya.sfe.dev.backend.services.v1.ReportService;
+import com.afriklonnya.sfe.dev.backend.services.v1.TaxpayerLogoService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,6 +41,7 @@ public class ReportPdfMapperService {
             DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
 
     private final ReportService reportService;
+    private final TaxpayerLogoService taxpayerLogoService;
 
     @Transactional(readOnly = true)
     public ReportDataDTO buildReportData(UUID reportId) {
@@ -48,6 +50,9 @@ public class ReportPdfMapperService {
         // --- En-tête ---
         CompanyInfo company = CompanyInfo.builder()
                 .name(report.getTaxpayerName())
+                .brandColor(report.getPdfBrandColor())
+                .pdfFooter(report.getPdfFooter())
+                .logoDataUri(taxpayerLogoService.getDataUri(report.getTaxpayerId()))
                 .ifu(report.getIfu())
                 .isf(report.getIsf())
                 .adresse("")      // à enrichir si vous injectez TaxpayerRepository
@@ -58,6 +63,7 @@ public class ReportPdfMapperService {
         String label = resolveLabel(report.getReportType(), report.getSequenceNumber());
 
         ReportDataDTO.ReportDataDTOBuilder builder = ReportDataDTO.builder()
+                .template(report.getReportPdfTemplate())
                 .reportType(report.getReportType())
                 .reportLabel(label)
                 .sequenceNumber(report.getSequenceNumber())

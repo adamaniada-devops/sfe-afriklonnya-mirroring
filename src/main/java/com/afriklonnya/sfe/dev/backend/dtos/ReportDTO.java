@@ -1,5 +1,6 @@
 package com.afriklonnya.sfe.dev.backend.dtos;
 
+import com.afriklonnya.sfe.dev.backend.enums.PdfTemplate;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -57,7 +58,11 @@ public class ReportDTO {
     @Builder
     public static class ReportResponse extends AbstractAuditingDTO {
         private UUID id;
+        private UUID taxpayerId;
         private String reportType; // "X_DAILY", "X_PERIODIC", "Z", "A"
+        private PdfTemplate reportPdfTemplate;
+        private String pdfBrandColor;
+        private String pdfFooter;
         private String taxpayerName;
         private String ifu;
         private String isf;

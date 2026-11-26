@@ -5,6 +5,7 @@ import com.afriklonnya.sfe.dev.backend.dtos.ReportDTO.*;
 import com.afriklonnya.sfe.dev.backend.entities.*;
 import com.afriklonnya.sfe.dev.backend.enums.InvoiceType;
 import com.afriklonnya.sfe.dev.backend.enums.ReportType;
+import com.afriklonnya.sfe.dev.backend.enums.PdfTemplate;
 import com.afriklonnya.sfe.dev.backend.repositories.*;
 import com.afriklonnya.sfe.dev.backend.services.InvoiceCalculationService;
 import com.afriklonnya.sfe.dev.backend.utils.IpUtils;
@@ -490,7 +491,12 @@ public class ReportService {
     private ReportResponse toResponseDTO(Report report, Object content) {
         return ReportResponse.builder()
                 .id(report.getId())
+                .taxpayerId(report.getTaxpayer().getId())
                 .reportType(report.getReportType().name())
+                .reportPdfTemplate(report.getTaxpayer().getReportPdfTemplate() != null
+                        ? report.getTaxpayer().getReportPdfTemplate() : PdfTemplate.STANDARD)
+                .pdfBrandColor(report.getTaxpayer().getPdfBrandColor())
+                .pdfFooter(report.getTaxpayer().getPdfFooter())
                 .taxpayerName(report.getTaxpayer().getTradeName())
                 .ifu(report.getTaxpayer().getIfu())
                 .isf(isfOf(report.getTaxpayer()))

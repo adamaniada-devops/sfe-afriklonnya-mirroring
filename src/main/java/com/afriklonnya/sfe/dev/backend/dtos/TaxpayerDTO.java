@@ -3,6 +3,7 @@ package com.afriklonnya.sfe.dev.backend.dtos;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -14,6 +15,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.afriklonnya.sfe.dev.backend.dtos.BankAccountDTO.*;
+import com.afriklonnya.sfe.dev.backend.enums.PdfTemplate;
 
 @NoArgsConstructor(access = lombok.AccessLevel.PRIVATE)
 public class TaxpayerDTO {
@@ -57,6 +59,15 @@ public class TaxpayerDTO {
         @Size(max = 500, message = "L'URL du logo ne peut pas dépasser 500 caractères")
         private String logoUrl;
 
+        private PdfTemplate invoicePdfTemplate = PdfTemplate.STANDARD;
+        private PdfTemplate reportPdfTemplate = PdfTemplate.STANDARD;
+
+        @Pattern(regexp = "^$|^#[0-9A-Fa-f]{6}$", message = "La couleur doit être au format hexadécimal #RRGGBB")
+        private String pdfBrandColor;
+
+        @Size(max = 250, message = "Le pied de page ne peut pas dépasser 250 caractères")
+        private String pdfFooter;
+
         private Boolean active = true;
 
         private List<BankAccountCreateDTO> bankAccounts = new ArrayList<>();
@@ -80,6 +91,12 @@ public class TaxpayerDTO {
         private String isf;
         private String taxRegime;
         private String logoUrl;
+        private PdfTemplate invoicePdfTemplate;
+        private PdfTemplate reportPdfTemplate;
+        private String pdfBrandColor;
+        private String pdfFooter;
+
+        private boolean hasPdfLogo;
 
         // Comptes bancaires
         private List<BankAccountResponseDTO> bankAccounts = new ArrayList<>();
@@ -130,6 +147,15 @@ public class TaxpayerDTO {
 
         @Size(max = 500, message = "L'URL du logo ne peut pas dépasser 500 caractères")
         private String logoUrl;
+
+        private PdfTemplate invoicePdfTemplate;
+        private PdfTemplate reportPdfTemplate;
+
+        @Pattern(regexp = "^$|^#[0-9A-Fa-f]{6}$", message = "La couleur doit être au format hexadécimal #RRGGBB")
+        private String pdfBrandColor;
+
+        @Size(max = 250, message = "Le pied de page ne peut pas dépasser 250 caractères")
+        private String pdfFooter;
 
         private Boolean active;
 

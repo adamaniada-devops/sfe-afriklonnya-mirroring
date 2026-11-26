@@ -8,6 +8,7 @@
  */
 package com.afriklonnya.sfe.dev.backend.dtos.pdf;
 
+import com.afriklonnya.sfe.dev.backend.enums.PdfTemplate;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -26,6 +27,7 @@ import java.util.List;
 @AllArgsConstructor
 public class ReportDataDTO {
 
+    private PdfTemplate template;
     // ============ EN-TÊTE GÉNÉRAL ============
     private String reportType;      // "X_DAILY", "X_PERIODIC", "Z", "A"
     private String reportLabel;     // Libellé prêt à afficher
@@ -53,6 +55,9 @@ public class ReportDataDTO {
     @AllArgsConstructor
     public static class CompanyInfo {
         private String name;
+        private String brandColor;
+        private String pdfFooter;
+        private String logoDataUri;
         private String ifu;
         private String isf;
         private String adresse;

@@ -4,6 +4,7 @@ import com.afriklonnya.sfe.dev.backend.dtos.BankAccountDTO.*;
 import com.afriklonnya.sfe.dev.backend.dtos.TaxpayerDTO.*;
 import com.afriklonnya.sfe.dev.backend.entities.BankAccount;
 import com.afriklonnya.sfe.dev.backend.entities.Taxpayer;
+import com.afriklonnya.sfe.dev.backend.enums.PdfTemplate;
 import com.afriklonnya.sfe.dev.backend.repositories.BankAccountRepository;
 import com.afriklonnya.sfe.dev.backend.repositories.TaxpayerRepository;
 import jakarta.persistence.EntityNotFoundException;
@@ -42,6 +43,12 @@ public class TaxpayerV1Service {
                 modelMapper.map(createDTO, Taxpayer.class),
                 "Failed to map TaxpayerCreateDTO to Taxpayer entity"
         );
+        taxpayer.setInvoicePdfTemplate(createDTO.getInvoicePdfTemplate() != null
+                ? createDTO.getInvoicePdfTemplate() : PdfTemplate.STANDARD);
+        taxpayer.setReportPdfTemplate(createDTO.getReportPdfTemplate() != null
+                ? createDTO.getReportPdfTemplate() : PdfTemplate.STANDARD);
+        taxpayer.setPdfBrandColor(createDTO.getPdfBrandColor());
+        taxpayer.setPdfFooter(createDTO.getPdfFooter());
 
         if (createDTO.getBankAccounts() != null && !createDTO.getBankAccounts().isEmpty()) {
             List<BankAccount> accounts = new ArrayList<>();
@@ -147,6 +154,24 @@ public class TaxpayerV1Service {
             existing.setLogoUrl(dto.getLogoUrl());
             changed = true;
         }
+        if (dto.getInvoicePdfTemplate() != null
+                && dto.getInvoicePdfTemplate() != existing.getInvoicePdfTemplate()) {
+            existing.setInvoicePdfTemplate(dto.getInvoicePdfTemplate());
+            changed = true;
+        }
+        if (dto.getReportPdfTemplate() != null
+                && dto.getReportPdfTemplate() != existing.getReportPdfTemplate()) {
+            existing.setReportPdfTemplate(dto.getReportPdfTemplate());
+            changed = true;
+        }
+        if (dto.getPdfBrandColor() != null && !dto.getPdfBrandColor().equals(existing.getPdfBrandColor())) {
+            existing.setPdfBrandColor(dto.getPdfBrandColor());
+            changed = true;
+        }
+        if (dto.getPdfFooter() != null && !dto.getPdfFooter().equals(existing.getPdfFooter())) {
+            existing.setPdfFooter(dto.getPdfFooter());
+            changed = true;
+        }
         if (dto.getActive() != null) {
             existing.setActive(dto.getActive());
             changed = true;
@@ -242,6 +267,13 @@ public class TaxpayerV1Service {
 
     private TaxpayerResponseDTO convertToResponseDTO(Taxpayer taxpayer) {
         TaxpayerResponseDTO response = modelMapper.map(taxpayer, TaxpayerResponseDTO.class);
+        response.setInvoicePdfTemplate(taxpayer.getInvoicePdfTemplate() != null
+                ? taxpayer.getInvoicePdfTemplate() : PdfTemplate.STANDARD);
+        response.setReportPdfTemplate(taxpayer.getReportPdfTemplate() != null
+                ? taxpayer.getReportPdfTemplate() : PdfTemplate.STANDARD);
+        response.setPdfBrandColor(taxpayer.getPdfBrandColor());
+        response.setPdfFooter(taxpayer.getPdfFooter());
+        response.setHasPdfLogo(taxpayer.isHasPdfLogo());
 
         // Mapping des comptes bancaires
         if (taxpayer.getBankAccounts() != null) {

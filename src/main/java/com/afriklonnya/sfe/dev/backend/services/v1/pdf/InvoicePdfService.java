@@ -2,6 +2,7 @@ package com.afriklonnya.sfe.dev.backend.services.v1.pdf;
 
 import com.afriklonnya.sfe.dev.backend.dtos.pdf.InvoiceDataDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.pdf.InvoiceDataDTO.*;
+import com.afriklonnya.sfe.dev.backend.enums.PdfTemplate;
 import com.google.zxing.BarcodeFormat;
 import com.google.zxing.EncodeHintType;
 import com.google.zxing.client.j2se.MatrixToImageWriter;
@@ -73,6 +74,31 @@ public class InvoicePdfService {
         CompanyInfo company = data.getCompany();
         ClientInfo client = data.getClient();
         SecurityInfo sec = data.getSecurity();
+        boolean compact = data.getTemplate() == PdfTemplate.COMPACT;
+        boolean modern = data.getTemplate() == PdfTemplate.MODERN;
+        String brandColor = validColor(company.getBrandColor()) ? company.getBrandColor() : "#5B9BD5";
+        String brandTextColor = contrastColor(brandColor);
+        String pageMargin = compact ? "0.6cm" : "1cm";
+        String bodyFontSize = compact ? "9px" : "11px";
+        String boxBorderWidth = compact ? "2px" : "3px";
+        String boxPadding = compact ? "12px" : "20px";
+        String boxMargin = compact ? "10px" : "20px";
+        String titleFontSize = compact ? "14px" : "16px";
+        String tableCellPadding = compact ? "4px" : "6px";
+        String totalFontSize = compact ? "15px" : "18px";
+        String totalMarginTop = compact ? "14px" : "25px";
+        String securityPadding = compact ? "7px" : "10px";
+        String securityMarginTop = compact ? "16px" : "30px";
+        String qrSize = compact ? "90px" : "110px";
+        String boxBorder = modern ? "0; border-top: 5px solid " + brandColor
+                : boxBorderWidth + " solid " + brandColor;
+        String boxRadius = modern ? "0" : "20px";
+        String titleStyle = modern ? "background: " + brandColor + "; color: " + brandTextColor + "; padding: 7px;"
+                : "color: " + brandColor + ";";
+        String itemHeaderColor = modern ? brandColor : "#D9D9D9";
+        String clientHeaderColor = modern ? brandColor : "#808080";
+        String footerHtml = company.getPdfFooter() == null || company.getPdfFooter().isBlank() ? ""
+                : "<div class=\"custom-footer\">" + escapeHtml(company.getPdfFooter()) + "</div>";
 
         // Construction des lignes d'articles
         StringBuilder itemsHtml = new StringBuilder();
@@ -135,20 +161,23 @@ public class InvoicePdfService {
                 "    <meta charset=\"UTF-8\"/>\n" +
                 "    <title>Facture électronique certifiée N°" + data.getInvoiceNumber() + "</title>\n" +
                 "    <style>\n" +
-                "        @page { size: A4; margin: 1cm; }\n" +
-                "        body { font-family: 'Helvetica', 'Arial', sans-serif; color: #333; line-height: 1.3; font-size: 11px; }\n" +
-                "        .invoice-box { border: 3px solid #5B9BD5; border-radius: 20px; padding: 20px; margin-bottom: 20px; }\n" +
+                "        @page { size: A4; margin: " + pageMargin + "; }\n" +
+                "        body { font-family: 'Helvetica', 'Arial', sans-serif; color: #333; line-height: 1.3; font-size: " + bodyFontSize + "; }\n" +
+                "        .invoice-box { border: " + boxBorder + "; border-radius: " + boxRadius + "; padding: " + boxPadding + "; margin-bottom: " + boxMargin + "; }\n" +
                 "        .header-table, .item-table { width: 100%; border-collapse: collapse; }\n" +
                 "        .client-section { width: 40%; border: 1px solid #CCC; vertical-align: top; }\n" +
-                "        .client-header { background-color: #808080; color: white; padding: 5px; font-weight: bold; text-align: center; }\n" +
-                "        .invoice-title { text-align: center; font-weight: bold; font-size: 16px; margin-top: 15px; margin-bottom: 5px; }\n" +
-                "        .item-table th { background-color: #D9D9D9; border: 1px solid #999; padding: 6px; text-align: center; }\n" +
-                "        .item-table td { border: 1px solid #CCC; padding: 6px; vertical-align: middle; }\n" +
-                "        .total-section { text-align: right; font-size: 18px; font-weight: bold; margin-top: 25px; text-decoration: underline; }\n" +
-                "        .security-box { border: 2px solid #70AD47; border-radius: 12px; padding: 10px; margin-top: 30px; }\n" +
+                "        .client-header { background-color: " + clientHeaderColor + "; color: white; padding: 5px; font-weight: bold; text-align: center; }\n" +
+                "        .invoice-title { text-align: center; font-weight: bold; font-size: " + titleFontSize + "; margin-top: 12px; margin-bottom: 5px; " + titleStyle + " }\n" +
+                "        .item-table th { background-color: " + itemHeaderColor + "; color: " + (modern ? brandTextColor : "#333") + "; border: 1px solid #999; padding: " + tableCellPadding + "; text-align: center; }\n" +
+                "        .item-table td { border: 1px solid #CCC; padding: " + tableCellPadding + "; vertical-align: middle; }\n" +
+                "        .total-section { text-align: right; font-size: " + totalFontSize + "; font-weight: bold; margin-top: " + totalMarginTop + "; text-decoration: underline; }\n" +
+                "        .security-box { border: 2px solid #70AD47; border-radius: 12px; padding: " + securityPadding + "; margin-top: " + securityMarginTop + "; }\n" +
                 "        .security-title { text-align: center; font-size: 10px; font-weight: bold; margin-bottom: 8px; }\n" +
-                "        .qr-code { width: 110px; height: 110px; }\n" +
+                "        .qr-code { width: " + qrSize + "; height: " + qrSize + "; }\n" +
                 "        .client-label { white-space: nowrap; font-weight: bold; }\n" +
+                "        tr, .security-box, .custom-footer { page-break-inside: avoid; }\n" +
+                "        thead { display: table-header-group; }\n" +
+                "        .custom-footer { margin-top: 8px; padding-top: 5px; border-top: 1px solid #ccc; text-align: center; font-size: 9px; }\n" +
                 "    </style>\n" +
                 "</head>\n" +
                 "<body>\n" +
@@ -156,6 +185,9 @@ public class InvoicePdfService {
                 "        <table class=\"header-table\">\n" +
                 "            <tr>\n" +
                 "                <td style=\"width: 60%; vertical-align: top;\">\n" +
+                "                    " + (company.getLogoDataUri() != null
+                        ? "<img src=\"" + company.getLogoDataUri() + "\" alt=\"Logo\" style=\"max-width: 110px; max-height: 60px;\"/><br/>"
+                        : "") +
                 "                    <b>" + company.getName() + "</b><br/>\n" +
                 "                    Point de vente : " + company.getPointVente() + "<br/>\n" +
                 "                    IFU : " + company.getIfu() + "<br/>\n" +
@@ -238,7 +270,24 @@ public class InvoicePdfService {
                 "    <div style=\"text-align: center; margin-top: 5px; font-size: 9px;\">\n" +
                 "        Compte(s) Bancaire(s) : " + data.getComptesBancaires() + "\n" +
                 "    </div>\n" +
+                footerHtml +
                 "</body>\n" +
                 "</html>";
+    }
+
+    private boolean validColor(String color) {
+        return color != null && color.matches("^#[0-9A-Fa-f]{6}$");
+    }
+
+    private String contrastColor(String color) {
+        int red = Integer.parseInt(color.substring(1, 3), 16);
+        int green = Integer.parseInt(color.substring(3, 5), 16);
+        int blue = Integer.parseInt(color.substring(5, 7), 16);
+        return (red * 299 + green * 587 + blue * 114) / 1000 >= 160 ? "#222" : "#fff";
+    }
+
+    private String escapeHtml(String value) {
+        return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("\"", "&quot;").replace("'", "&#39;");
     }
 }

@@ -10,6 +10,7 @@ package com.afriklonnya.sfe.dev.backend.services.v1.pdf;
 
 import com.afriklonnya.sfe.dev.backend.dtos.pdf.ReportDataDTO;
 import com.afriklonnya.sfe.dev.backend.dtos.pdf.ReportDataDTO.*;
+import com.afriklonnya.sfe.dev.backend.enums.PdfTemplate;
 import com.openhtmltopdf.pdfboxout.PdfRendererBuilder;
 import org.springframework.stereotype.Service;
 
@@ -49,12 +50,16 @@ public class ReportPdfService {
     // ==================================================================
 
     private String buildHtml(ReportDataDTO data) {
+        boolean compact = data.getTemplate() == PdfTemplate.COMPACT;
+        boolean modern = data.getTemplate() == PdfTemplate.MODERN;
+        String brandColor = validColor(data.getCompany() != null ? data.getCompany().getBrandColor() : null)
+                ? data.getCompany().getBrandColor() : HEADER_BG;
         StringBuilder sb = new StringBuilder();
         sb.append("<!DOCTYPE html><html><head><meta charset='UTF-8'/>");
-        sb.append("<style>").append(css()).append("</style>");
+        sb.append("<style>").append(css(compact, modern, brandColor)).append("</style>");
         sb.append("</head><body>");
 
-        sb.append(buildHeader(data));
+        sb.append(buildHeader(data, brandColor, modern));
         sb.append(buildPeriodBlock(data));
 
         if (data.getXzContent() != null) {
@@ -67,42 +72,62 @@ public class ReportPdfService {
         sb.append("<div class='footer'>Document généré automatiquement — ")
           .append(safe(data.getReportLabel()))
           .append("</div>");
+        if (data.getCompany() != null && data.getCompany().getPdfFooter() != null
+                && !data.getCompany().getPdfFooter().isBlank()) {
+            sb.append("<div class='custom-footer'>").append(esc(data.getCompany().getPdfFooter())).append("</div>");
+        }
 
         sb.append("</body></html>");
         return sb.toString();
     }
 
-    private String css() {
+    private String css(boolean compact, boolean modern, String brandColor) {
+        String headerColor = brandColor;
+        String headerTextColor = contrastColor(headerColor);
+        String pageMargins = compact ? "9mm 8mm" : "15mm 12mm";
+        String bodyFontSize = compact ? "9px" : "10px";
+        String headerMargin = compact ? "8px" : "12px";
+        String periodMargin = compact ? "9px" : "14px";
+        String cellPadding = compact ? "3px 4px" : "5px 6px";
+        String totalsPadding = compact ? "5px" : "8px";
+        String sectionMargin = compact ? "7px 0 4px 0" : "10px 0 6px 0";
         return ""
-            + "@page { size: A4; margin: 15mm 12mm; }"
-            + "body { font-family: Helvetica, Arial, sans-serif; color: " + DARK_TEXT + "; font-size: 10px; }"
-            + ".header { width: 100%; margin-bottom: 12px; }"
+            + "@page { size: A4; margin: " + pageMargins + "; }"
+            + "body { font-family: Helvetica, Arial, sans-serif; color: " + DARK_TEXT + "; font-size: " + bodyFontSize + "; }"
+            + ".header { width: 100%; margin-bottom: " + headerMargin + "; }"
             + ".header td { vertical-align: top; }"
-            + ".company-name { font-size: 16px; font-weight: bold; color: " + DARK_TEXT + "; }"
+            + ".company-name { font-size: 16px; font-weight: bold; color: " + headerColor + "; }"
             + ".company-info { font-size: 9px; color: #555; }"
-            + ".report-title { font-size: 14px; font-weight: bold; color: " + HEADER_BG + "; text-align: right; }"
+            + ".report-title { font-size: 14px; font-weight: bold; color: " + headerColor + "; text-align: right; }"
             + ".dgi { font-size: 9px; text-align: right; color: #444; }"
-            + ".period-table { width: 100%; background: " + LIGHT_BG + "; margin-bottom: 14px; }"
-            + ".period-table td { padding: 6px; border: none; }"
+            + ".period-table { width: 100%; background: " + LIGHT_BG + "; margin-bottom: " + periodMargin + "; }"
+            + ".period-table td { padding: " + (compact ? "4px" : "6px") + "; border: none; }"
             + ".period-label { font-size: 8px; color: #666; }"
             + ".period-value { font-size: 11px; font-weight: bold; }"
-            + ".section-title { font-size: 12px; font-weight: bold; color: " + HEADER_BG + "; margin: 10px 0 6px 0; }"
+            + ".section-title { font-size: 12px; font-weight: bold; color: " + headerColor + "; margin: " + sectionMargin + "; }"
             + "table.data { width: 100%; border-collapse: collapse; margin-bottom: 12px; }"
-            + "table.data th { background: " + HEADER_BG + "; color: #fff; padding: 6px; font-size: 9px; text-align: left; }"
-            + "table.data td { padding: 5px 6px; border: 0.5px solid #ccc; font-size: 9px; }"
+            + "table.data th { background: " + headerColor + "; color: " + headerTextColor + "; padding: 6px; font-size: 9px; text-align: left; }"
+            + "table.data td { padding: " + cellPadding + "; border: 0.5px solid #ccc; font-size: 9px; }"
             + "table.totals { width: 100%; border-collapse: collapse; margin-bottom: 12px; }"
-            + "table.totals th { background: " + HEADER_BG + "; color: #fff; padding: 8px; font-size: 10px; }"
-            + "table.totals td { background: " + LIGHT_BG + "; padding: 8px; font-size: 11px; font-weight: bold; text-align: center; }"
+            + "table.totals th { background: " + headerColor + "; color: " + headerTextColor + "; padding: 8px; font-size: 10px; }"
+            + "table.totals td { background: " + LIGHT_BG + "; padding: " + totalsPadding + "; font-size: 11px; font-weight: bold; text-align: center; }"
+            + "tr { page-break-inside: avoid; } thead { display: table-header-group; }"
             + ".warn { color: #C0392B; font-weight: bold; font-size: 10px; margin-top: 6px; }"
-            + ".footer { margin-top: 20px; text-align: center; font-size: 8px; color: #888; }";
+            + ".footer, .custom-footer { margin-top: 20px; text-align: center; font-size: 8px; color: #888; }"
+            + ".custom-footer { margin-top: 6px; padding-top: 5px; border-top: 1px solid #ccc; }"
+            + (modern ? ".period-table { border-left: 4px solid " + brandColor + "; }" : "");
     }
 
-    private String buildHeader(ReportDataDTO data) {
+    private String buildHeader(ReportDataDTO data, String brandColor, boolean modern) {
         CompanyInfo c = data.getCompany();
         StringBuilder sb = new StringBuilder();
         sb.append("<table class='header'><tr>");
 
         sb.append("<td style='width:60%'>");
+        if (c != null && c.getLogoDataUri() != null) {
+            sb.append("<img src='").append(c.getLogoDataUri())
+                    .append("' alt='Logo' style='max-width:110px; max-height:60px;'/>");
+        }
         sb.append("<div class='company-name'>").append(esc(c != null ? c.getName() : "")).append("</div>");
         if (c != null && c.getIfu() != null && !c.getIfu().isBlank()) {
             sb.append("<div class='company-info'>IFU : ").append(esc(c.getIfu())).append("</div>");
@@ -115,7 +140,9 @@ public class ReportPdfService {
         sb.append("<td style='width:40%'>");
         sb.append("<div class='dgi'>BURKINA FASO</div>");
         sb.append("<div class='dgi'>Direction Générale des Impôts</div>");
-        sb.append("<div class='report-title'>").append(esc(safe(data.getReportLabel()))).append("</div>");
+        sb.append("<div class='report-title'").append(modern
+                ? " style='border-bottom:2px solid " + brandColor + "; padding-bottom:4px;'" : "")
+                .append(">").append(esc(safe(data.getReportLabel()))).append("</div>");
         sb.append("</td>");
 
         sb.append("</tr></table>");
@@ -257,6 +284,17 @@ public class ReportPdfService {
 
     private String safe(String s) {
         return s == null ? "" : s;
+    }
+
+    private boolean validColor(String color) {
+        return color != null && color.matches("^#[0-9A-Fa-f]{6}$");
+    }
+
+    private String contrastColor(String color) {
+        int red = Integer.parseInt(color.substring(1, 3), 16);
+        int green = Integer.parseInt(color.substring(3, 5), 16);
+        int blue = Integer.parseInt(color.substring(5, 7), 16);
+        return (red * 299 + green * 587 + blue * 114) / 1000 >= 160 ? "#282828" : "#fff";
     }
 
     private String esc(String s) {

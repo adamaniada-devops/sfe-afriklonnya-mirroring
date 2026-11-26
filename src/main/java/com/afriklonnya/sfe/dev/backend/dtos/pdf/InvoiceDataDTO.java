@@ -1,5 +1,6 @@
 package com.afriklonnya.sfe.dev.backend.dtos.pdf;
 
+import com.afriklonnya.sfe.dev.backend.enums.PdfTemplate;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -14,6 +15,7 @@ import java.util.List;
 @AllArgsConstructor
 public class InvoiceDataDTO {
 
+    private PdfTemplate template;
     private CompanyInfo company;
     private ClientInfo client;
     private List<InvoiceItem> items;
@@ -58,6 +60,9 @@ public class InvoiceDataDTO {
     @AllArgsConstructor
     public static class CompanyInfo {
         private String name;
+        private String brandColor;
+        private String pdfFooter;
+        private String logoDataUri;
         private String pointVente;
         private String ifu;
         private String adresse;

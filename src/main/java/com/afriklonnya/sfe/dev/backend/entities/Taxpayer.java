@@ -1,6 +1,7 @@
 package com.afriklonnya.sfe.dev.backend.entities;
 
 import com.afriklonnya.sfe.dev.backend.entities.commons.IdentifiableEntity;
+import com.afriklonnya.sfe.dev.backend.enums.PdfTemplate;
 import com.fasterxml.jackson.annotation.JsonManagedReference;   // ⭐ AJOUT
 import jakarta.persistence.*;
 import lombok.*;
@@ -62,6 +63,23 @@ public class Taxpayer extends IdentifiableEntity {
     @Column(name = "logo_url", length = 500)
     private String logoUrl;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "invoice_pdf_template", length = 20)
+    private PdfTemplate invoicePdfTemplate;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "report_pdf_template", length = 20)
+    private PdfTemplate reportPdfTemplate;
+
+    @Column(name = "pdf_brand_color", length = 7)
+    private String pdfBrandColor;
+
+    @Column(name = "pdf_footer", length = 250)
+    private String pdfFooter;
+
+    @Column(name = "has_pdf_logo", nullable = false, columnDefinition = "boolean not null default false")
+    private boolean hasPdfLogo;
+
     // ⭐ CORRECTIF : @JsonManagedReference("taxpayer-bank-accounts")
     //    — apparié avec @JsonBackReference("taxpayer-bank-accounts") sur BankAccount.taxpayer
     @JsonManagedReference("taxpayer-bank-accounts")
@@ -82,6 +100,14 @@ public class Taxpayer extends IdentifiableEntity {
         this.isf = sanitize(this.isf, 20);
         this.taxRegime = sanitize(this.taxRegime, 100);
         this.logoUrl = sanitize(this.logoUrl, 500);
+        if (this.pdfBrandColor != null && !this.pdfBrandColor.isBlank()
+                && !this.pdfBrandColor.matches("^#[0-9A-Fa-f]{6}$")) {
+            throw new IllegalArgumentException("La couleur PDF doit être au format hexadécimal #RRGGBB.");
+        }
+        if (this.pdfBrandColor != null && this.pdfBrandColor.isBlank()) this.pdfBrandColor = null;
+        this.pdfFooter = sanitize(this.pdfFooter, 250);
+        if (this.invoicePdfTemplate == null) this.invoicePdfTemplate = PdfTemplate.STANDARD;
+        if (this.reportPdfTemplate == null) this.reportPdfTemplate = PdfTemplate.STANDARD;
     }
 
     private String sanitize(String input, int maxLength) {
