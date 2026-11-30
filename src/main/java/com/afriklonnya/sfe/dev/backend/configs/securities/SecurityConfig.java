@@ -72,7 +72,11 @@ public class SecurityConfig {
                 
                 // 3. Proteger tout le reste d'Actuator pour l'ADMIN uniquement
                 auth.requestMatchers("/actuator/**").hasRole("ADMIN");
-                
+
+                // 3bis. Configuration de la base : statut public, modification réservée à l'ADMIN
+                auth.requestMatchers(org.springframework.http.HttpMethod.GET, "/v1/setup/status").permitAll();
+                auth.requestMatchers("/v1/setup/**").hasRole("ADMIN");
+
                 // 4. Toutes les autres requetes nécessitent une authentification
                 auth.anyRequest().authenticated();
             });

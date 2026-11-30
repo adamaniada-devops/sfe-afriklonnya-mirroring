@@ -113,7 +113,7 @@ download-external-packages:
       download_pkg() {
         local pkg_name=$1
         local file_name=$2
-        local max_retries=5
+        local max_retries=30
         local retry=0
         local url="${GITLAB_API_URL}/projects/$CI_PROJECT_ID/packages/generic/$pkg_name/${APP_VERSION}/$file_name"
 
@@ -124,8 +124,8 @@ download-external-packages:
             echo "❌ Fichier $file_name introuvable après $max_retries tentatives"
             exit 1
           fi
-          echo "Fichier indisponible, tentative $retry/$max_retries dans 10s..."
-          sleep 10
+          echo "Fichier indisponible, tentative $retry/$max_retries dans 60s..."
+          sleep 60
         done
         if [ ! -s "external-artifacts/$file_name" ]; then
           echo "❌ Le fichier téléchargé est vide : $file_name"

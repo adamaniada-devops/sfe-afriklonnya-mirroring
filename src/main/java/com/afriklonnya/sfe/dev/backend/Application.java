@@ -1,5 +1,6 @@
 package com.afriklonnya.sfe.dev.backend;
 
+import com.afriklonnya.sfe.dev.bootstrap.ApplicationBootstrap;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -59,20 +60,8 @@ public class Application implements CommandLineRunner {
     private String clockGuardFile;
 
     public static void main(String[] args) {
-        // Charger les variables d'environnement depuis le fichier .env
-        try {
-            io.github.cdimascio.dotenv.Dotenv dotenv = io.github.cdimascio.dotenv.Dotenv.configure()
-                    .ignoreIfMissing()
-                    .load();
-            dotenv.entries().forEach(entry -> {
-                if (System.getenv(entry.getKey()) == null && System.getProperty(entry.getKey()) == null) {
-                    System.setProperty(entry.getKey(), entry.getValue());
-                }
-            });
-        } catch (Exception e) {
-            System.err.println("Impossible de charger le fichier .env : " + e.getMessage());
-        }
-        SpringApplication.run(Application.class, args);
+        // Chargement .env + fichier de configuration saisi, puis mode normal ou configuration initiale
+        ApplicationBootstrap.start(args);
     }
 
     /**
