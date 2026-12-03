@@ -12,7 +12,7 @@ variables:
   JAR_NAME: afriklonnya-sfe-backend-1.0.0.jar
   APP_MAIN_CLASS: org.springframework.boot.loader.JarLauncher
   SERVER_JAR_PATH: /var/www/sfe
-  PACKAGE_NAME: sfe-backend
+  PACKAGE_NAME: sfe
   GITLAB_API_URL: "https://git.afriklonnya.com/api/v4"
   COMPOSE_FILE: docker-compose.production.yml
   # 🔧 FIX : nom du service Compose à reconstruire/recréer uniquement
@@ -62,16 +62,16 @@ linux-deb:
     - mkdir -p dist
     - test -s "target/${JAR_NAME}"
     - $JAVA_HOME/bin/jpackage --type deb --name ${PACKAGE_NAME} --app-version ${APP_VERSION} --input target --main-jar ${JAR_NAME} --main-class ${APP_MAIN_CLASS} --dest dist
-    - mv dist/*.deb dist/sfe-backend.deb
+    - mv dist/*.deb dist/sfe-linux.deb
     - |
-      (cd dist && sha256sum sfe-backend.deb > sfe-backend.deb.sha256)
-      echo "📤 Upload de sfe-backend.deb vers le registre"
+      (cd dist && sha256sum sfe-linux.deb > sfe-linux.deb.sha256)
+      echo "📤 Upload de sfe-linux.deb vers le registre"
       curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" \
-           --upload-file dist/sfe-backend.deb \
-           "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-deb/${APP_VERSION}/sfe-backend.deb"
+           --upload-file dist/sfe-linux.deb \
+           "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-deb/${APP_VERSION}/sfe-linux.deb"
       curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" \
-           --upload-file dist/sfe-backend.deb.sha256 \
-           "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-deb/${APP_VERSION}/sfe-backend.deb.sha256"
+           --upload-file dist/sfe-linux.deb.sha256 \
+           "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-deb/${APP_VERSION}/sfe-linux.deb.sha256"
 
 linux-rpm:
   extends: .rules_push
@@ -87,16 +87,16 @@ linux-rpm:
     - mkdir -p dist
     - test -s "target/${JAR_NAME}"
     - $JAVA_HOME/bin/jpackage --type rpm --name ${PACKAGE_NAME} --app-version ${APP_VERSION} --input target --main-jar ${JAR_NAME} --main-class ${APP_MAIN_CLASS} --dest dist
-    - mv dist/*.rpm dist/sfe-backend.rpm
+    - mv dist/*.rpm dist/sfe-linux.rpm
     - |
-      (cd dist && sha256sum sfe-backend.rpm > sfe-backend.rpm.sha256)
-      echo "📤 Upload de sfe-backend.rpm vers le registre"
+      (cd dist && sha256sum sfe-linux.rpm > sfe-linux.rpm.sha256)
+      echo "📤 Upload de sfe-linux.rpm vers le registre"
       curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" \
-           --upload-file dist/sfe-backend.rpm \
-           "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-rpm/${APP_VERSION}/sfe-backend.rpm"
+           --upload-file dist/sfe-linux.rpm \
+           "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-rpm/${APP_VERSION}/sfe-linux.rpm"
       curl --fail --header "PRIVATE-TOKEN: $GITLAB_PACKAGE_TOKEN" \
-           --upload-file dist/sfe-backend.rpm.sha256 \
-           "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-rpm/${APP_VERSION}/sfe-backend.rpm.sha256"
+           --upload-file dist/sfe-linux.rpm.sha256 \
+           "${GITLAB_API_URL}/projects/${CI_PROJECT_ID}/packages/generic/sfe-afriklonnya-linux-rpm/${APP_VERSION}/sfe-linux.rpm.sha256"
 
 # ============ Étape 3 : Téléchargement des paquets externes ============
 download-external-packages:
@@ -141,37 +141,22 @@ download-external-packages:
       }
 
       echo "📦 Téléchargement de tous les paquets (Windows, macOS, Linux)..."
-      download_pkg "sfe-afriklonnya-windows" "sfe-backend-windows.msi"
-      download_pkg "sfe-afriklonnya-windows" "sfe-backend-windows.msi.sha256"
-      download_pkg "sfe-afriklonnya-macos-dmg" "sfe-backend-macos.dmg"
-      download_pkg "sfe-afriklonnya-macos-dmg" "sfe-backend-macos.dmg.sha256"
-      download_pkg "sfe-afriklonnya-macos-pkg" "sfe-backend-macos.pkg"
-      download_pkg "sfe-afriklonnya-macos-pkg" "sfe-backend-macos.pkg.sha256"
-      download_pkg "sfe-afriklonnya-linux-deb" "sfe-backend.deb"
-      download_pkg "sfe-afriklonnya-linux-deb" "sfe-backend.deb.sha256"
-      download_pkg "sfe-afriklonnya-linux-rpm" "sfe-backend.rpm"
-      download_pkg "sfe-afriklonnya-linux-rpm" "sfe-backend.rpm.sha256"
-      verify_pkg "sfe-backend-windows.msi"
-      verify_pkg "sfe-backend-macos.dmg"
-      verify_pkg "sfe-backend-macos.pkg"
-      verify_pkg "sfe-backend.deb"
-      verify_pkg "sfe-backend.rpm"
+      download_pkg "sfe-afriklonnya-windows" "sfe-windows.msi"
+      download_pkg "sfe-afriklonnya-windows" "sfe-windows.msi.sha256"
+      download_pkg "sfe-afriklonnya-macos-dmg" "sfe-macos.dmg"
+      download_pkg "sfe-afriklonnya-macos-dmg" "sfe-macos.dmg.sha256"
+      download_pkg "sfe-afriklonnya-macos-pkg" "sfe-macos.pkg"
+      download_pkg "sfe-afriklonnya-macos-pkg" "sfe-macos.pkg.sha256"
+      download_pkg "sfe-afriklonnya-linux-deb" "sfe-linux.deb"
+      download_pkg "sfe-afriklonnya-linux-deb" "sfe-linux.deb.sha256"
+      download_pkg "sfe-afriklonnya-linux-rpm" "sfe-linux.rpm"
+      download_pkg "sfe-afriklonnya-linux-rpm" "sfe-linux.rpm.sha256"
+      verify_pkg "sfe-windows.msi"
+      verify_pkg "sfe-macos.dmg"
+      verify_pkg "sfe-macos.pkg"
+      verify_pkg "sfe-linux.deb"
+      verify_pkg "sfe-linux.rpm"
 
-      # Renommage local après vérification SHA-256 (les noms du registre restent inchangés)
-      rename_pkg() {
-        local old_name=$1
-        local new_name=$2
-        mv "external-artifacts/$old_name" "external-artifacts/$new_name"
-        if [ -f "external-artifacts/$old_name.sha256" ]; then
-          mv "external-artifacts/$old_name.sha256" "external-artifacts/$new_name.sha256"
-        fi
-      }
-
-      rename_pkg "sfe-backend-windows.msi" "sfe-afriklonnya-windows.v${APP_VERSION}.msi"
-      rename_pkg "sfe-backend-macos.dmg" "sfe-afriklonnya-macos-dmg.v${APP_VERSION}.dmg"
-      rename_pkg "sfe-backend-macos.pkg" "sfe-afriklonnya-macos-pkg.v${APP_VERSION}.pkg"
-      rename_pkg "sfe-backend.deb" "sfe-afriklonnya-linux-deb.v${APP_VERSION}.deb"
-      rename_pkg "sfe-backend.rpm" "sfe-afriklonnya-linux-rpm.v${APP_VERSION}.rpm"
   artifacts:
     paths:
       - external-artifacts/
