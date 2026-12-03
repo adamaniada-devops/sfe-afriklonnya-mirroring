@@ -483,15 +483,11 @@ public class McfCertificationService {
     // ═══════════════════════════════════════════════════════════════════════
 
     /**
-     * Formate un BigDecimal : entier si valeur entière, sinon 2 décimales.
-     * Exemples : 450000.00 → "450000" ; 531000.00 → "531000" ; 3.456 → "3.46"
+     * Formate un BigDecimal avec exactement 2 décimales (exigence du MCF, confirmée par le support).
+     * Exemples : 450000 → "450000.00" ; 3 → "3.00" ; 3.456 → "3.46"
      */
     private String formatAmount(BigDecimal value) {
-        if (value == null) return "0";
-        BigDecimal stripped = value.stripTrailingZeros();
-        if (stripped.scale() <= 0) {
-            return stripped.toBigInteger().toString();
-        }
+        if (value == null) return "0.00";
         return value.setScale(2, RoundingMode.HALF_UP).toPlainString();
     }
 

@@ -134,9 +134,15 @@ public class TaxpayerOnboardingInitializer {
     );
 
     private static final List<AdminConfig> DEFAULT_ADMINS = List.of(
-            new AdminConfig("lamine.zoungrana", "laminezoungrana@gmail.com", "+22672000000",
-                    "3ZJIf2V0Y3gRVpjrNqthLMT8E0po7hBmlMfDuUwpBl75ZehvYB",
-                    "Lamine", "ZOUNGRANA")
+        new AdminConfig("lamine.zoungrana", "laminezoungrana@gmail.com", "+22672000000",
+                        "3ZJIf2V0Y3gRVpjrNqthLMT8E0po7hBmlMfDuUwpBl75ZehvYB",
+                    "Lamine", "ZOUNGRANA"),
+        new AdminConfig("aminata.ouedraogo", "aminata.ouedraogo@gmail.com", "+22670000000",
+                    "9KLMp8W4Z1hTXqksOrviMNU9F1qp8iCnmNgEvVxqCm86AfIwZC",
+                    "Aminata", "OUEDRAOGO"),
+        new AdminConfig("issa.kabore", "issa.kabore@gmail.com", "+22671000000",
+                    "5XRTp1V0Y3gRVpjrNqthLMT8E0po7hBmlMfDuUwpBl75ZehvYC",
+                    "Issa", "KABORE")
     );
 
     // ══════════════════════════════════════════════════════════════
