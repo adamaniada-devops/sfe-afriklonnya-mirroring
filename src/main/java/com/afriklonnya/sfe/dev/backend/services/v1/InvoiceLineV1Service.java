@@ -59,9 +59,25 @@ public class InvoiceLineV1Service {
     // =============== CREATE ===============
 
     @Transactional
+    /**
+     * Refuse toute modification de ligne sur une facture certifiée, synchronisée ou annulée.
+     *
+     * @throws IllegalStateException si la facture n'est plus modifiable
+     */
+    private void assertInvoiceEditable(Invoice invoice) {
+        if (invoice.getCertifiedBy() != null
+                || invoice.getStatus() == InvoiceStatus.CERTIFIED
+                || invoice.getStatus() == InvoiceStatus.SYNCHRONIZED
+                || invoice.getStatus() == InvoiceStatus.CANCELLED) {
+            throw new IllegalStateException("La facture " + invoice.getInvoiceNumber()
+                    + " est certifiée : ses lignes ne peuvent plus être modifiées.");
+        }
+    }
+
     public InvoiceLineResponseDTO createInvoiceLine(InvoiceLineCreateDTO createDTO) {
         Invoice invoice = invoiceRepository.findById(createDTO.getInvoiceId())
                 .orElseThrow(() -> new EntityNotFoundException(INVOICE_NOT_FOUND_MESSAGE + createDTO.getInvoiceId()));
+        assertInvoiceEditable(invoice);
 
         InvoiceLine line = Objects.requireNonNull(
                 modelMapper.map(createDTO, InvoiceLine.class),
@@ -175,6 +191,7 @@ public class InvoiceLineV1Service {
         Item oldItem = existing.getItem();
         BigDecimal oldQuantity = existing.getQuantity();
         Invoice invoice = existing.getInvoice();
+        assertInvoiceEditable(invoice);
 
         boolean hasChanges = false;
 

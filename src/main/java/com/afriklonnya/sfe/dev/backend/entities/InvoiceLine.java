@@ -6,6 +6,8 @@ import com.fasterxml.jackson.annotation.JsonBackReference;   // ⭐ AJOUT (rempl
 import jakarta.persistence.*;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
+import org.hibernate.annotations.NotFound;
+import org.hibernate.annotations.NotFoundAction;
 import org.hibernate.annotations.SQLDelete;
 import org.hibernate.annotations.Where;
 import java.math.BigDecimal;
@@ -59,8 +61,13 @@ public class InvoiceLine extends IdentifiableEntity {
     private BigDecimal lineAmountTTC;
 
     // Relations
+    /**
+     * Article d'origine. Peut être supprimé logiquement après facturation : la ligne garde
+     * itemCode / itemDesignation en copie, donc une référence absente n'est pas bloquante (null).
+     */
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "item_id")
+    @NotFound(action = NotFoundAction.IGNORE)
     private Item item;
 
     // ⭐ CORRECTIF : @JsonIgnore remplacé par @JsonBackReference("invoice-lines")

@@ -67,6 +67,10 @@ public class McfCertificationService {
 
     private CertificationResult certifyLocked(Invoice invoice) throws Exception {
 
+        // ─── [0/8] Contrôle préalable : aucune commande MCF tant que la facture est incohérente ───
+        // Une erreur après le C0h laisse la facture ouverte côté MCF : on vérifie donc d'abord.
+        assertLinesMatchTaxGroups(invoice);
+
         // ─── [1/8] C1h — État du MCF + récupération IFU/MID ───
         log.info("═══════ [1/8] C1h — Vérification de l'état du MCF ═══════");
         ParsedResponse etat = mcf.etatMcf();
@@ -317,6 +321,7 @@ public class McfCertificationService {
         }
 
         // PMODE — Toujours TTC (cohérent avec les montants 31h)
+        // PMODE — Toujours TTC (cohérent avec les montants 31h)
         sb.append("TTC").append(",");
 
         // ISF — Identifiant du SFE
@@ -326,6 +331,31 @@ public class McfCertificationService {
         sb.append(escapeSpecialChars(inv.getInvoiceNumber()));
 
         return sb.toString();
+    }
+
+    /**
+     * Vérifie que le taux de TVA de chaque ligne correspond au groupe de taxation de son article.
+     * Le MCF refuse une ligne dont le taux ne correspond pas à son groupe (« Tax rate mismatch »),
+     * et cette erreur survient après l'ouverture de la facture. On la détecte donc avant.
+     *
+     * @throws IllegalStateException si une ligne a un taux incohérent avec son groupe
+     */
+    private void assertLinesMatchTaxGroups(Invoice invoice) {
+        for (InvoiceLine line : invoice.getLines()) {
+            if (line.getItem() == null || line.getItem().getDefaultTaxGroup() == null) {
+                continue;
+            }
+            BigDecimal expected = line.getItem().getDefaultTaxGroup().getVatRate();
+            BigDecimal actual = line.getVatRate() != null ? line.getVatRate() : BigDecimal.ZERO;
+            if (expected != null && actual.compareTo(expected) != 0) {
+                throw new IllegalStateException(String.format(
+                        "Ligne '%s' : taux de TVA saisi %s %% alors que le groupe %s impose %s %%. "
+                                + "Corrigez la ligne avant certification.",
+                        line.getItemDesignation(), actual.stripTrailingZeros().toPlainString(),
+                        line.getItem().getDefaultTaxGroup().getLabel(),
+                        expected.stripTrailingZeros().toPlainString()));
+            }
+        }
     }
 
     /**
@@ -357,25 +387,36 @@ public class McfCertificationService {
         BigDecimal vatRate = line.getVatRate() != null ? line.getVatRate() : BigDecimal.ZERO;
         String tr = vatRate.setScale(2, RoundingMode.HALF_UP).toPlainString();
 
-        // Calcul du prix unitaire TTC
+        // Quantité (1 si absente)
+        BigDecimal quantity = line.getQuantity() != null ? line.getQuantity() : BigDecimal.ONE;
+
+        // Montant TTC de la ligne : valeur stockée (calculée selon le mode de prix de la facture)
+        // Hors stockage : repli sur PU HT × (1 + TVA) × quantité
         BigDecimal hundred = new BigDecimal("100");
         BigDecimal multiplier = BigDecimal.ONE.add(
                 vatRate.divide(hundred, 6, RoundingMode.HALF_UP));
         BigDecimal unitPriceHT = line.getUnitPriceHT() != null
                 ? line.getUnitPriceHT() : BigDecimal.ZERO;
-        BigDecimal unitPriceTTC = unitPriceHT.multiply(multiplier);
-
-        // Montant TTC de la ligne
-        BigDecimal lineTTC = line.getLineAmountTTC() != null
+        BigDecimal lineTTCWithSpecific = line.getLineAmountTTC() != null
                 ? line.getLineAmountTTC()
-                : unitPriceTTC.multiply(line.getQuantity() != null
-                        ? line.getQuantity() : BigDecimal.ONE);
+                : unitPriceHT.multiply(multiplier).multiply(quantity);
 
-        // Formatage
-        String mon = formatAmount(lineTTC);
+        // Taxe spécifique : montant total de la ligne, transmis séparément (§31h : PR et MON sans TS)
+        BigDecimal specificTax = line.getSpecificTax() != null
+                ? line.getSpecificTax() : BigDecimal.ZERO;
+        // PR = prix unitaire TTC hors taxe spécifique ; MON = TTC de la ligne taxe spécifique incluse
+        BigDecimal lineTTCBase = lineTTCWithSpecific.subtract(specificTax);
+
+        // PR déduit du MONTANT TTC stocké : MON et PR viennent de la même source,
+        // sinon le MCF répond "E:Amount mismatch" (cas de test 2).
+        BigDecimal unitPriceTTC = quantity.signum() != 0
+                ? lineTTCBase.divide(quantity, 2, RoundingMode.HALF_UP)
+                : lineTTCBase;
+
+        // Formatage (MON inclut la taxe spécifique : MON = PR × QT + TS)
+        String mon = formatAmount(lineTTCWithSpecific);
         String pr  = formatAmount(unitPriceTTC);
-        String qte = formatAmount(line.getQuantity() != null
-                ? line.getQuantity() : BigDecimal.ONE);
+        String qte = formatAmount(quantity);
 
         // Assemblage
         StringBuilder sb = new StringBuilder();
@@ -388,6 +429,15 @@ public class McfCertificationService {
         sb.append(type).append(",").append(tax).append(tr).append("%").append(mon);
         sb.append('\t');       // TAB avant PR
         sb.append(pr).append("*").append(qte);
+
+        // Taxe spécifique (§31h) : ;T{TSR},{TS} — TSR = montant par unité, TS = montant total
+        if (specificTax.signum() > 0) {
+            BigDecimal unitSpecificTax = quantity.signum() != 0
+                    ? specificTax.divide(quantity, 2, RoundingMode.HALF_UP)
+                    : specificTax;
+            sb.append(";T").append(formatAmount(unitSpecificTax))
+              .append(",").append(formatAmount(specificTax));
+        }
 
         return sb.toString();
     }

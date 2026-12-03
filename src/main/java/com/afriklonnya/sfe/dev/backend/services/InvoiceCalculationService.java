@@ -126,7 +126,8 @@ public class InvoiceCalculationService {
             // Application de la remise sur le TTC
             BigDecimal discountAmount = grossTTC.multiply(discount)
                     .divide(new BigDecimal("100"), 4, RoundingMode.HALF_UP);
-            BigDecimal lineAmountTTC = grossTTC.subtract(discountAmount);
+            // Taxe spécifique (montant total de la ligne) ajoutée au TTC : décision 2026-12-02, alignée sur le 31h MCF
+            BigDecimal lineAmountTTC = grossTTC.subtract(discountAmount).add(specificTax);
 
             // Extraction du HT : HT = TTC / (1 + taux_TVA/100)
             BigDecimal divisor = BigDecimal.ONE.add(vatRate.divide(new BigDecimal("100"), 6, RoundingMode.HALF_UP));
@@ -224,9 +225,9 @@ public class InvoiceCalculationService {
                 vatAmount = tax;
                 ttcAmount = taxableBase.add(tax);
             } else {
-                // §6.9 : le prix saisi est hors taxe spécifique ; la taxe spécifique s'ajoute au TTC du groupe,
-                // et la TVA porte sur (HT + taxe spécifique). Total TTC = TTC saisi + taxe spécifique.
-                BigDecimal ttcWithSpecific = sumLineTTC.add(sumSpecificTax);
+                // Le TTC de chaque ligne inclut déjà sa taxe spécifique (calculateLine, mode TTC) :
+                // ne pas l'ajouter une seconde fois, sinon le total TTC est surévalué.
+                BigDecimal ttcWithSpecific = sumLineTTC;
                 BigDecimal divisor = new BigDecimal("100").add(vatRate);
                 BigDecimal tax = ttcWithSpecific.multiply(vatRate)
                         .divide(divisor, 6, RoundingMode.HALF_UP)

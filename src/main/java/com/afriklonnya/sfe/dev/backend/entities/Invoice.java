@@ -114,7 +114,8 @@ public class Invoice extends IdentifiableEntity {
 
     // RÉSUMÉ PSVB
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "psvb_group_id", nullable = false)
+    /** Groupe PSVB optionnel : null = aucun précompte applicable (montant PSVB = 0). */
+    @JoinColumn(name = "psvb_group_id", nullable = true)
     private WithholdingTaxGroup psvbGroup;
 
     /** Montant du PSVB = total TTC × taux du groupe PSVB / 100, arrondi à 2 décimales (spec §6.10). */
@@ -132,6 +133,10 @@ public class Invoice extends IdentifiableEntity {
     // --- RÉFÉRENCE ORIGINAL (pour avoirs / duplicata) ---
     @Column(name = "original_invoice_number")
     private String originalInvoiceNumber;
+
+    /** Référence du certificat d'exonération du client (groupes E, F, G : cas de test 15 à 17). */
+    @Column(name = "exemption_certificate_reference", length = 100)
+    private String exemptionCertificateReference;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "avoir_nature")

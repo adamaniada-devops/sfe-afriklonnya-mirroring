@@ -63,7 +63,7 @@ public class InvoiceDTO {
 
         private UUID taxGroupId;
 
-        @NotNull(message = "L'ID du groupe PSVB est obligatoire")
+        /** Optionnel : null = aucun précompte PSVB sur la facture. */
         private UUID psvbGroupId;
 
         private BigDecimal totalHT;
@@ -74,6 +74,10 @@ public class InvoiceDTO {
 
         private String originalInvoiceNumber;
         private AvoirNature avoirNature;
+
+        /** Optionnel. Obligatoire en pratique pour les lignes des groupes E, F, G. */
+        @Size(max = 100, message = "La référence du certificat ne peut dépasser 100 caractères")
+        private String exemptionCertificateReference;
 
         @Valid
         private List<InvoiceLineCreateDTOInInvoiceDTO> lines = new ArrayList<>();
@@ -118,6 +122,7 @@ public class InvoiceDTO {
 
         private String originalInvoiceNumber;
         private AvoirNature avoirNature;
+        private String exemptionCertificateReference;
 
         private InvoiceStatus status;
 
@@ -177,11 +182,13 @@ public class InvoiceDTO {
         private String totalAmountInWords;
         private String originalInvoiceNumber;
         private AvoirNature avoirNature;
+        private String exemptionCertificateReference;
         private InvoiceStatus status;
         private PriceMode priceMode;
 
+        // null = lignes inchangées ; liste fournie = remplacement complet des lignes
         @Valid
-        private List<InvoiceLineUpdateDTO> lines = new ArrayList<>();
+        private List<InvoiceLineUpdateDTO> lines;
 
         @Valid
         private List<InvoicePaymentCreateDTO> payments = new ArrayList<>();

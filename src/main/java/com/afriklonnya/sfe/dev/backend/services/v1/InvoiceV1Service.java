@@ -417,6 +417,16 @@ public class InvoiceV1Service {
 
     // ==================== UPDATE ====================
 
+    /**
+     * Indique si la facture a été certifiée par le MCF (ou ne peut plus être modifiée pour cette raison).
+     */
+    private boolean isCertifiedInvoice(Invoice invoice) {
+        return invoice.getCertifiedBy() != null
+                || invoice.getStatus() == InvoiceStatus.CERTIFIED
+                || invoice.getStatus() == InvoiceStatus.SYNCHRONIZED
+                || invoice.getStatus() == InvoiceStatus.CANCELLED;
+    }
+
     @Transactional
     public InvoiceResponseDTO updateInvoice(InvoiceUpdateDTO updateDTO) {
         Objects.requireNonNull(updateDTO, "InvoiceUpdateDTO cannot be null");
@@ -424,6 +434,13 @@ public class InvoiceV1Service {
         Integer version = Objects.requireNonNull(updateDTO.getVersion(), "Version cannot be null");
 
         Invoice existing = findInvoiceById(invoiceId);
+
+        // Une facture certifiée (ou synchronisée / annulée) n'est plus modifiable : seule une facture
+        // d'avoir peut la corriger (procédure DGI).
+        if (isCertifiedInvoice(existing)) {
+            throw new IllegalStateException("La facture " + existing.getInvoiceNumber()
+                    + " est certifiée : elle ne peut plus être modifiée. Établissez une facture d'avoir.");
+        }
 
         if (!existing.getVersion().equals(version)) {
             throw new OptimisticLockingFailureException(
@@ -459,6 +476,10 @@ public class InvoiceV1Service {
         }
         if (updateDTO.getOriginalInvoiceNumber() != null) {
             existing.setOriginalInvoiceNumber(updateDTO.getOriginalInvoiceNumber());
+            hasChanges = true;
+        }
+        if (updateDTO.getExemptionCertificateReference() != null) {
+            existing.setExemptionCertificateReference(updateDTO.getExemptionCertificateReference());
             hasChanges = true;
         }
         if (updateDTO.getAvoirNature() != null) {
@@ -527,7 +548,9 @@ public class InvoiceV1Service {
             List<Payment> newPayments = updateDTO.getPayments().stream()
                     .map(payDTO -> mapToPayment(payDTO, existing))
                     .collect(Collectors.toList());
-            existing.setPayments(newPayments);
+            // Mise à jour in-place : Hibernate interdit de remplacer une collection orphanRemoval
+            existing.getPayments().clear();
+            existing.getPayments().addAll(newPayments);
             hasChanges = true;
         }
 
@@ -539,7 +562,9 @@ public class InvoiceV1Service {
             List<CommentLine> newComments = updateDTO.getComments().stream()
                     .map(comDTO -> mapToCommentLine(comDTO, existing))
                     .collect(Collectors.toList());
-            existing.setComments(newComments);
+            // Mise à jour in-place : Hibernate interdit de remplacer une collection orphanRemoval
+            existing.getComments().clear();
+            existing.getComments().addAll(newComments);
             hasChanges = true;
         }
 
@@ -610,7 +635,11 @@ public class InvoiceV1Service {
                 .orElseThrow(() -> new EntityNotFoundException("Groupe TVA introuvable : " + id));
     }
 
+    /** Retourne null si aucun identifiant n'est fourni (pas de précompte PSVB). */
     private WithholdingTaxGroup findWithholdingTaxGroup(UUID id) {
+        if (id == null) {
+            return null;
+        }
         return withholdingTaxGroupRepository.findById(id)
                 .orElseThrow(() -> new EntityNotFoundException("Groupe PSVB introuvable : " + id));
     }
